@@ -1,0 +1,168 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AppSettings
+import com.example.data.model.CaptureMode
+import com.example.data.model.CompanionPersona
+import com.example.data.model.LiveModelOption
+import com.example.data.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "screenpulse_prefs")
+
+class PreferencesManager(private val context: Context) {
+
+    private object Keys {
+        val PRIMARY_MODEL = stringPreferencesKey("primary_model")
+        val FALLBACK_MODEL = stringPreferencesKey("fallback_model")
+        val CAPTURE_MODE = stringPreferencesKey("capture_mode")
+        val SCROLL_OVERLAP_PCT = intPreferencesKey("scroll_overlap_pct")
+        val HIDE_OVERLAY_CAPTURE = booleanPreferencesKey("hide_overlay_capture")
+        val FRAME_RATE_FPS = floatPreferencesKey("frame_rate_fps")
+        val JPEG_QUALITY = intPreferencesKey("jpeg_quality")
+        val MAX_FRAME_WIDTH = intPreferencesKey("max_frame_width")
+        val VOICE_OUTPUT = booleanPreferencesKey("voice_output")
+        val IS_MUTED = booleanPreferencesKey("is_muted")
+        val SPEECH_RATE = floatPreferencesKey("speech_rate")
+        val PRIVACY_SHIELD = booleanPreferencesKey("privacy_shield")
+        val AUTO_BUBBLE = booleanPreferencesKey("auto_bubble_on_leave")
+        val INCLUDE_TRANSCRIPTS = booleanPreferencesKey("include_transcripts")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val COMPANION_PERSONA = stringPreferencesKey("companion_persona")
+        val EXPRESSIVE_VOICE = booleanPreferencesKey("expressive_voice")
+        val CUSTOM_PERSONA_PROMPT = stringPreferencesKey("custom_persona_prompt")
+        val ACTION_MODE_ENABLED = booleanPreferencesKey("action_mode_enabled")
+        val ACTION_CHECK_INTERVAL_SEC = intPreferencesKey("action_check_interval_sec")
+        val ACTION_NUDGE_INTERVAL_SEC = intPreferencesKey("action_nudge_interval_sec")
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        AppSettings(
+            primaryModel = LiveModelOption.fromId(
+                prefs[Keys.PRIMARY_MODEL] ?: LiveModelOption.GEMINI_4_LIVE.id
+            ),
+            fallbackModel = LiveModelOption.fromId(
+                prefs[Keys.FALLBACK_MODEL] ?: LiveModelOption.GEMINI_3_8_LIVE.id
+            ),
+            captureMode = runCatching {
+                CaptureMode.valueOf(prefs[Keys.CAPTURE_MODE] ?: CaptureMode.ON_DEMAND.name)
+            }.getOrDefault(CaptureMode.ON_DEMAND),
+            scrollOverlapPercent = (prefs[Keys.SCROLL_OVERLAP_PCT] ?: 32).coerceIn(15, 50),
+            hideOverlayDuringCapture = prefs[Keys.HIDE_OVERLAY_CAPTURE] ?: true,
+            frameRateFps = (prefs[Keys.FRAME_RATE_FPS] ?: 1.0f).coerceIn(0.5f, 3.0f),
+            jpegQuality = (prefs[Keys.JPEG_QUALITY] ?: 68).coerceIn(30, 90),
+            maxFrameWidth = (prefs[Keys.MAX_FRAME_WIDTH] ?: 720).coerceIn(360, 1080),
+            voiceOutputEnabled = prefs[Keys.VOICE_OUTPUT] ?: true,
+            isMuted = prefs[Keys.IS_MUTED] ?: false,
+            speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.05f).coerceIn(0.75f, 1.5f),
+            privacyShieldActive = prefs[Keys.PRIVACY_SHIELD] ?: false,
+            autoBubbleOnLeave = prefs[Keys.AUTO_BUBBLE] ?: true,
+            includeTranscripts = prefs[Keys.INCLUDE_TRANSCRIPTS] ?: true,
+            themeMode = runCatching {
+                ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name)
+            }.getOrDefault(ThemeMode.DARK),
+            companionPersona = runCatching {
+                CompanionPersona.valueOf(prefs[Keys.COMPANION_PERSONA] ?: CompanionPersona.ASSISTANT.name)
+            }.getOrDefault(CompanionPersona.ASSISTANT),
+            expressiveVoiceEnabled = prefs[Keys.EXPRESSIVE_VOICE] ?: true,
+            customPersonaPrompt = prefs[Keys.CUSTOM_PERSONA_PROMPT] ?: "",
+            actionModeEnabled = prefs[Keys.ACTION_MODE_ENABLED] ?: false,
+            actionCheckIntervalSec = (prefs[Keys.ACTION_CHECK_INTERVAL_SEC] ?: 5).coerceIn(3, 15),
+            actionNudgeIntervalSec = (prefs[Keys.ACTION_NUDGE_INTERVAL_SEC] ?: 10).coerceIn(6, 25)
+        )
+    }
+
+    suspend fun setPrimaryModel(model: LiveModelOption) {
+        context.dataStore.edit { it[Keys.PRIMARY_MODEL] = model.id }
+    }
+
+    suspend fun setFallbackModel(model: LiveModelOption) {
+        context.dataStore.edit { it[Keys.FALLBACK_MODEL] = model.id }
+    }
+
+    suspend fun setFrameRateFps(fps: Float) {
+        context.dataStore.edit { it[Keys.FRAME_RATE_FPS] = fps.coerceIn(0.5f, 3.0f) }
+    }
+
+    suspend fun setJpegQuality(quality: Int) {
+        context.dataStore.edit { it[Keys.JPEG_QUALITY] = quality.coerceIn(30, 90) }
+    }
+
+    suspend fun setMaxFrameWidth(width: Int) {
+        context.dataStore.edit { it[Keys.MAX_FRAME_WIDTH] = width.coerceIn(360, 1080) }
+    }
+
+    suspend fun setVoiceOutputEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VOICE_OUTPUT] = enabled }
+    }
+
+    suspend fun setMuted(muted: Boolean) {
+        context.dataStore.edit { it[Keys.IS_MUTED] = muted }
+    }
+
+    suspend fun setSpeechRate(rate: Float) {
+        context.dataStore.edit { it[Keys.SPEECH_RATE] = rate.coerceIn(0.75f, 1.5f) }
+    }
+
+    suspend fun setPrivacyShield(active: Boolean) {
+        context.dataStore.edit { it[Keys.PRIVACY_SHIELD] = active }
+    }
+
+    suspend fun setAutoBubbleOnLeave(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_BUBBLE] = enabled }
+    }
+
+    suspend fun setIncludeTranscripts(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.INCLUDE_TRANSCRIPTS] = enabled }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setCaptureMode(mode: CaptureMode) {
+        context.dataStore.edit { it[Keys.CAPTURE_MODE] = mode.name }
+    }
+
+    suspend fun setScrollOverlapPercent(percent: Int) {
+        context.dataStore.edit { it[Keys.SCROLL_OVERLAP_PCT] = percent.coerceIn(15, 50) }
+    }
+
+    suspend fun setHideOverlayDuringCapture(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_OVERLAY_CAPTURE] = enabled }
+    }
+
+    suspend fun setCompanionPersona(persona: CompanionPersona, customPrompt: String? = null) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.COMPANION_PERSONA] = persona.name
+            if (customPrompt != null) {
+                prefs[Keys.CUSTOM_PERSONA_PROMPT] = customPrompt.trim()
+            }
+        }
+    }
+
+    suspend fun setExpressiveVoiceEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.EXPRESSIVE_VOICE] = enabled }
+    }
+
+    suspend fun setActionModeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ACTION_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setActionCheckIntervalSec(seconds: Int) {
+        context.dataStore.edit { it[Keys.ACTION_CHECK_INTERVAL_SEC] = seconds.coerceIn(3, 15) }
+    }
+
+    suspend fun setActionNudgeIntervalSec(seconds: Int) {
+        context.dataStore.edit { it[Keys.ACTION_NUDGE_INTERVAL_SEC] = seconds.coerceIn(6, 25) }
+    }
+}

@@ -1,0 +1,249 @@
+package com.example.data.model
+
+enum class LiveModelOption(
+    val id: String,
+    val displayName: String,
+    val badge: String,
+    val defaultVoice: String,
+    val description: String
+) {
+    GEMINI_4_LIVE(
+        id = "gemini-4-live",
+        displayName = "Gemini 4 Live",
+        badge = "PRIMARY",
+        defaultVoice = "Fola",
+        description = "Real-time bidirectional Live WebSocket model with instant voice, vision & barge-in."
+    ),
+    GEMINI_3_8_LIVE(
+        id = "gemini-3.8-live",
+        displayName = "Gemini 3.8 Live",
+        badge = "FALLBACK",
+        defaultVoice = "Puck",
+        description = "Fast Live API fallback model (also compatible with Agent Platform endpoints)."
+    );
+
+    companion object {
+        fun fromId(id: String): LiveModelOption = when (id) {
+            "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-live" -> GEMINI_4_LIVE
+            "gemini-3.5-flash-lite", "gemini-3.8-live" -> GEMINI_3_8_LIVE
+            else -> GEMINI_4_LIVE
+        }
+    }
+}
+
+enum class SessionConnectionState(val label: String) {
+    DISCONNECTED("Standby"),
+    CONNECTING("Connecting…"),
+    CONNECTED("Connected"),
+    RECONNECTING("Reconnecting…"),
+    ERROR("Attention")
+}
+
+enum class CaptureMode(val label: String, val shortLabel: String) {
+    ON_DEMAND("On-Demand Snapshot", "Snapshot"),
+    CONTINUOUS("Continuous Live Video", "Live Video")
+}
+
+enum class CaptureStatus(val label: String) {
+    OFF("Off"),
+    CAPTURING("Sharing"),
+    PAUSED("Paused"),
+    PRIVACY_SHIELD("Privacy Shield")
+}
+
+enum class MessageRole {
+    USER,
+    ASSISTANT,
+    SYSTEM
+}
+
+enum class ThemeMode(val label: String) {
+    DARK("Obsidian"),
+    LIGHT("Daylight"),
+    SYSTEM("System")
+}
+
+enum class CompanionPersona(
+    val title: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    ASSISTANT("Smart Assistant", "Assistant", "Helpful, crisp screen companion"),
+    BEST_FRIEND("Best Friend", "Bestie", "Warm, playful, laughs & feels with you"),
+    COACH("Hype Coach", "Coach", "Upbeat, motivating & energetic"),
+    CALM_COMPANION("Calm Listener", "Calm", "Gentle, soothing & empathetic"),
+    CUSTOM("Custom Persona", "Custom", "Adapts to your requested role")
+}
+
+enum class EmotionMood(
+    val label: String,
+    val ttsPitch: Float,
+    val ttsRateMultiplier: Float
+) {
+    NEUTRAL("Neutral", 1.0f, 1.0f),
+    WARM("Warm", 1.04f, 0.98f),
+    LAUGHING("Laughing", 1.12f, 1.08f),
+    EMPATHETIC("Empathetic", 0.92f, 0.88f),
+    EXCITED("Excited", 1.10f, 1.10f),
+    SAD("Tender / Sad", 0.88f, 0.85f),
+    CALM("Calm", 0.96f, 0.90f);
+
+    companion object {
+        fun fromTag(raw: String?): EmotionMood = when (raw?.trim()?.lowercase()) {
+            "warm", "friendly", "affectionate" -> WARM
+            "laughing", "laugh", "funny", "playful" -> LAUGHING
+            "empathetic", "comforting", "supportive" -> EMPATHETIC
+            "excited", "hyped", "happy", "joyful" -> EXCITED
+            "sad", "tender", "sorrowful" -> SAD
+            "calm", "soothing", "gentle" -> CALM
+            else -> NEUTRAL
+        }
+    }
+}
+
+enum class PointerShape {
+    RING,
+    ARROW,
+    BOX;
+
+    companion object {
+        fun fromTag(raw: String?): PointerShape = when (raw?.trim()?.lowercase()) {
+            "arrow", "pointer" -> ARROW
+            "box", "rect", "area", "frame" -> BOX
+            else -> RING
+        }
+    }
+}
+
+data class ScreenPointerTarget(
+    val xPercent: Float,
+    val yPercent: Float,
+    val radiusPercent: Float = 8f,
+    val shape: PointerShape = PointerShape.RING,
+    val label: String = "",
+    val stepInstruction: String = "",
+    val stepNumber: Int = 1,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+enum class ActionTaskStatus(val label: String) {
+    IDLE("Ready"),
+    GUIDING("Guiding Live"),
+    COMPLETED("Completed")
+}
+
+data class ActionStepLog(
+    val stepNumber: Int,
+    val instruction: String,
+    val pointerLabel: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val completed: Boolean = false
+)
+
+data class ActionGuideState(
+    val isActionModeEnabled: Boolean = false,
+    val status: ActionTaskStatus = ActionTaskStatus.IDLE,
+    val goal: String = "",
+    val currentInstruction: String = "",
+    val activePointer: ScreenPointerTarget? = null,
+    val stepCount: Int = 0,
+    val checkIntervalSec: Int = 5,
+    val nudgeIntervalSec: Int = 10,
+    val secondsUntilNextCheck: Int = 5,
+    val secondsUntilNextNudge: Int = 10,
+    val screenChecksCount: Int = 0,
+    val screenChangesCount: Int = 0,
+    val voiceNudgesCount: Int = 0,
+    val isPreviewActive: Boolean = false,
+    val history: List<ActionStepLog> = emptyList()
+)
+
+data class FrameTelemetry(
+    val captureStatus: CaptureStatus = CaptureStatus.OFF,
+    val framesSent: Int = 0,
+    val lastFrameBytes: Int = 0,
+    val lastFrameWidth: Int = 0,
+    val lastFrameHeight: Int = 0,
+    val lastFrameTimestampMs: Long = 0L,
+    val actualFps: Float = 0f,
+    val totalBytesSent: Long = 0L
+) {
+    val lastFrameKb: String
+        get() = if (lastFrameBytes > 0) "${(lastFrameBytes / 1024f).let { String.format("%.1f", it) }} KB" else "—"
+
+    val totalMb: String
+        get() = String.format("%.2f MB", totalBytesSent / (1024f * 1024f))
+}
+
+data class AppSettings(
+    val primaryModel: LiveModelOption = LiveModelOption.GEMINI_4_LIVE,
+    val fallbackModel: LiveModelOption = LiveModelOption.GEMINI_3_8_LIVE,
+    val captureMode: CaptureMode = CaptureMode.ON_DEMAND,
+    val scrollOverlapPercent: Int = 32,
+    val hideOverlayDuringCapture: Boolean = true,
+    val frameRateFps: Float = 1.0f,
+    val jpegQuality: Int = 68,
+    val maxFrameWidth: Int = 720,
+    val voiceOutputEnabled: Boolean = true,
+    val isMuted: Boolean = false,
+    val speechRate: Float = 1.05f,
+    val privacyShieldActive: Boolean = false,
+    val autoBubbleOnLeave: Boolean = true,
+    val includeTranscripts: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val companionPersona: CompanionPersona = CompanionPersona.ASSISTANT,
+    val expressiveVoiceEnabled: Boolean = true,
+    val customPersonaPrompt: String = "",
+    val actionModeEnabled: Boolean = false,
+    val actionCheckIntervalSec: Int = 5,
+    val actionNudgeIntervalSec: Int = 10
+)
+
+data class ChatMessage(
+    val id: Long = 0L,
+    val sessionId: Long = 0L,
+    val role: MessageRole,
+    val content: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val modelId: String = LiveModelOption.GEMINI_4_LIVE.id,
+    val isPlaceholder: Boolean = false,
+    val wasInterrupted: Boolean = false,
+    val frameCountAtTurn: Int = 0
+)
+
+data class SessionSummary(
+    val id: Long,
+    val title: String,
+    val modelId: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long?,
+    val messageCount: Int,
+    val framesProcessed: Int,
+    val resumeToken: String
+)
+
+data class LiveSessionSnapshot(
+    val activeSessionId: Long? = null,
+    val connectionState: SessionConnectionState = SessionConnectionState.DISCONNECTED,
+    val activeModel: LiveModelOption = LiveModelOption.GEMINI_4_LIVE,
+    val activePersona: CompanionPersona = CompanionPersona.ASSISTANT,
+    val currentMood: EmotionMood = EmotionMood.NEUTRAL,
+    val isUsingFallback: Boolean = false,
+    val isGenerating: Boolean = false,
+    val isSpeaking: Boolean = false,
+    val isMicActive: Boolean = false,
+    val isAutoReading: Boolean = false,
+    val autoReadPageIndex: Int = 0,
+    val autoReadStatus: String = "",
+    val accessibilityConnected: Boolean = false,
+    val resumeToken: String = "",
+    val reconnectAttempts: Int = 0,
+    val streamingDraft: String = "",
+    val lastAssistantReply: String = "",
+    val statusNotice: String? = null,
+    val isPlaceholderBackend: Boolean = false,
+    val overlayActive: Boolean = false,
+    val frameTelemetry: FrameTelemetry = FrameTelemetry(),
+    val actionGuide: ActionGuideState = ActionGuideState(),
+    val messages: List<ChatMessage> = emptyList()
+)

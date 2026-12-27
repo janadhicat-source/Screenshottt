@@ -1,0 +1,8 @@
+{
+  "name": "Test",
+  "description": "Floating, screen-aware AI assistant powered by Gemini Live API with draggable corner bubble, MediaProjection screen capture, voice output, and offline Room session history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,116 @@
+name: Build Android Debug APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Assemble Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Firebase google-services.json is present
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -f "app/google-services.json" ]; then
+            echo "Found app/google-services.json in repository."
+          elif [ -f "app/src/main/google-services.json" ]; then
+            echo "Found app/src/main/google-services.json — copying to app/google-services.json."
+            cp app/src/main/google-services.json app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::error::Missing app/google-services.json! Commit app/google-services.json (from AI Studio export) or add it as a GitHub Secret named GOOGLE_SERVICES_JSON so FirebaseApp initializes on device."
+            exit 1
+          fi
+
+          if ! grep -q "com.aistudio.screenpulselive.k7m4qx.lwyeuh" app/google-services.json; then
+            echo "::error::app/google-services.json does not contain package_name com.aistudio.screenpulselive.k7m4qx.lwyeuh."
+            exit 1
+          fi
+          echo "Verified app/google-services.json for com.aistudio.screenpulselive.k7m4qx.lwyeuh."
+
+      - name: Ensure debug keystore exists
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -f "debug.keystore" ]; then
+            echo "Using existing debug.keystore."
+          elif [ -f "debug.keystore.base64" ]; then
+            echo "Restoring debug.keystore from debug.keystore.base64."
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          else
+            echo "::warning::debug.keystore missing — generating a CI debug keystore. For App Check on a personal phone, store your matching keystore in the DEBUG_KEYSTORE_BASE64 GitHub Secret."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          echo "Debug keystore certificate fingerprints:"
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+
+      - name: Check Gradle wrapper availability
+        id: gradle_check
+        run: |
+          if [ -f "./gradlew" ] && [ -x "./gradlew" ]; then
+            echo "has_gradlew=true" >> "$GITHUB_OUTPUT"
+          elif [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            echo "has_gradlew=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_gradlew=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Gradle (fallback when gradlew is absent)
+        if: steps.gradle_check.outputs.has_gradlew == 'false'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Debug APK with Gradle wrapper
+        if: steps.gradle_check.outputs.has_gradlew == 'true'
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Build Debug APK with system Gradle
+        if: steps.gradle_check.outputs.has_gradlew == 'false'
+        run: gradle assembleDebug --stacktrace
+
+      - name: Verify Firebase resources were compiled into the APK
+        run: |
+          if [ ! -f "app/build/generated/res/processDebugGoogleServices/values/values.xml" ]; then
+            echo "::error::Firebase Google Services resources were NOT generated during assembleDebug!"
+            exit 1
+          fi
+          echo "Verified generated Firebase resources exist."
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          if-no-files-found: error
+          path: "**/build/outputs/apk/debug/*.apk"
