@@ -106,6 +106,8 @@ fun ActionGuideScreen(
     onToggleMagicPreview: () -> Unit,
     onSetCheckIntervalSec: (Int) -> Unit,
     onSetNudgeIntervalSec: (Int) -> Unit,
+    onToggleSpotlight: (Boolean) -> Unit,
+    onToggleVisualGrid: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onToggleMic: () -> Unit,
@@ -575,11 +577,10 @@ fun ActionGuideScreen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = if (guide.activePointer != null) {
-                                                "✦ Step ${guide.activePointer.stepNumber} · ${guide.activePointer.label} (${guide.activePointer.xPercent.toInt()}%, ${guide.activePointer.yPercent.toInt()}%)"
-                                            } else {
-                                                "Current Guidance"
-                                            },
+                                            text = guide.activePointer?.let { ptr ->
+                                                val prefix = if (ptr.snappedToBounds) "◎ Snapped" else "✦ Step ${ptr.stepNumber}"
+                                                "$prefix · ${ptr.label} (${ptr.xPercent.toInt()}%, ${ptr.yPercent.toInt()}%)"
+                                            } ?: "Current Guidance",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary
                                         )
@@ -684,6 +685,58 @@ fun ActionGuideScreen(
                                     modifier = Modifier.testTag("nudge_interval_${sec}s")
                                 )
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Spotlight Dimming Mask",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Dim surrounding screen with AGSL aurora + laser tether",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.spotlightOverlayEnabled,
+                                onCheckedChange = onToggleSpotlight,
+                                modifier = Modifier.testTag("action_spotlight_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Hybrid Grid + Bounds Snap",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Overlay 0–100 coordinate ruler & snap onto exact UI buttons",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.visualGridEnabled,
+                                onCheckedChange = onToggleVisualGrid,
+                                modifier = Modifier.testTag("action_grid_snap_switch")
+                            )
                         }
                     }
                 }

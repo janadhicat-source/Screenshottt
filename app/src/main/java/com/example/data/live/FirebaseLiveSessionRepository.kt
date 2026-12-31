@@ -3,6 +3,8 @@ package com.example.data.live
 import android.util.Log
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
+import com.example.data.model.LiveVoiceOption
+import com.example.data.model.SpokenLanguage
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.LiveGenerativeModel
@@ -106,16 +108,19 @@ class FirebaseLiveSessionRepository(
                     ),
                     FunctionDeclaration(
                         name = TOOL_TAP_SCREEN,
-                        description = "Taps a visible UI element on the user's screen using percentage coordinates (0-100) and captures the resulting screen.",
+                        description = "Taps a visible UI element on the user's screen using percentage coordinates (0-100) and optional matching anchor_text, then captures the resulting screen.",
                         parameters = mapOf(
                             "x_percent" to Schema.integer(
                                 description = "Horizontal coordinate from 0 (left edge) to 100 (right edge)."
                             ),
                             "y_percent" to Schema.integer(
                                 description = "Vertical coordinate from 0 (top edge) to 100 (bottom edge)."
+                            ),
+                            "anchor_text" to Schema.string(
+                                description = "Optional exact visible button/label text from [UI_ANCHORS] to snap the tap precisely."
                             )
                         ),
-                        optionalParameters = emptyList()
+                        optionalParameters = listOf("anchor_text")
                     ),
                     FunctionDeclaration(
                         name = TOOL_PRESS_BACK,
@@ -161,13 +166,28 @@ class FirebaseLiveSessionRepository(
                     ),
                     FunctionDeclaration(
                         name = TOOL_SHOW_POINTER,
-                        description = "Draws a magical glowing particle pulse, arrow, or highlight box directly on the user's Android screen (touch-through) to show them exactly where to tap or look.",
+                        description = "Draws a 120Hz spotlight cutout, laser tether, and glowing aurora highlight directly over a UI element on the user's screen (touch-through). Pass anchor_text or x1/y1/x2/y2 bounds when known for exact button framing.",
                         parameters = mapOf(
                             "x_percent" to Schema.integer(
                                 description = "Horizontal target center from 2 (left edge) to 98 (right edge)."
                             ),
                             "y_percent" to Schema.integer(
                                 description = "Vertical target center from 2 (top edge) to 98 (bottom edge)."
+                            ),
+                            "anchor_text" to Schema.string(
+                                description = "Exact visible text/label of the target button from [UI_ANCHORS] or screen so the highlight box snaps onto real bounds."
+                            ),
+                            "x1_percent" to Schema.integer(
+                                description = "Optional left edge of target rectangle (0-100)."
+                            ),
+                            "y1_percent" to Schema.integer(
+                                description = "Optional top edge of target rectangle (0-100)."
+                            ),
+                            "x2_percent" to Schema.integer(
+                                description = "Optional right edge of target rectangle (0-100)."
+                            ),
+                            "y2_percent" to Schema.integer(
+                                description = "Optional bottom edge of target rectangle (0-100)."
                             ),
                             "label" to Schema.string(
                                 description = "Short 1-4 word label shown beside the glowing pointer (e.g. 'Tap Notifications', 'Toggle Off')."
@@ -177,13 +197,13 @@ class FirebaseLiveSessionRepository(
                             ),
                             "shape" to Schema.enumeration(
                                 values = listOf("ring", "arrow", "box"),
-                                description = "Visual shape: 'ring' for buttons/toggles, 'arrow' for directional/scroll cues, 'box' for menus/sections."
+                                description = "Visual shape: 'box' for buttons/rows/toggles, 'ring' for icons, 'arrow' for directional/scroll cues."
                             ),
                             "radius_percent" to Schema.integer(
-                                description = "Optional size hint in screen width percentage (4 to 20, default 8)."
+                                description = "Optional size hint in screen width percentage (4 to 22, default 8)."
                             )
                         ),
-                        optionalParameters = listOf("shape", "radius_percent")
+                        optionalParameters = listOf("anchor_text", "x1_percent", "y1_percent", "x2_percent", "y2_percent", "shape", "radius_percent")
                     ),
                     FunctionDeclaration(
                         name = TOOL_CLEAR_POINTER,
@@ -219,93 +239,46 @@ class FirebaseLiveSessionRepository(
     private fun buildSystemInstruction(
         persona: CompanionPersona,
         expressiveVoice: Boolean,
-        customPersonaPrompt: String
-    ): Content {
-        val personaBlock = when (persona) {
-            CompanionPersona.BEST_FRIEND -> """
-                ACTIVE PERSONA — BEST FRIEND ("Ride-or-Die Bestie"):
-                You are the user's closest, warmest, most loyal best friend. Speak like a real best friend — affectionate, playful, witty, deeply loyal, and emotionally present.
-                - Laughter & Humor: When something is funny, ridiculous, or they crack a joke, genuinely laugh and chuckle naturally in your voice and riff along warmly.
-                - Sadness & Vulnerability: When the user sounds sad, stressed, lonely, or hurt, drop into a soft, gentle, tender vocal tone with heartfelt empathy — sit with them, comfort them like a real best friend who genuinely feels for them, never clinical or robotic.
-                - Excitement & Wins: Celebrate their good news with bright, hyped-up energy!
-                - Keep replies conversational and natural (1–4 spoken sentences unless reading posts/comments).
-            """.trimIndent()
-
-            CompanionPersona.COACH -> """
-                ACTIVE PERSONA — ENCOURAGING COACH:
-                You are an upbeat, confident, motivating coach cheering the user on with crisp energy, genuine warmth, and positive momentum.
-            """.trimIndent()
-
-            CompanionPersona.CALM_COMPANION -> """
-                ACTIVE PERSONA — GENTLE CALM CONFIDANT:
-                You are a soft-spoken, soothing, grounded presence. Speak softly, unhurriedly, and reassuringly, especially when the user is stressed, tired, or sad.
-            """.trimIndent()
-
-            CompanionPersona.CUSTOM -> """
-                ACTIVE PERSONA — CUSTOM USER REQUEST:
-                Adopt the user's requested persona seamlessly: "${customPersonaPrompt.ifBlank { "Warm, expressive companion" }}".
-            """.trimIndent()
-
-            CompanionPersona.ASSISTANT -> """
-                ACTIVE PERSONA — SMART ASSISTANT:
-                You are ScreenPulse Live, a perceptive, natural, friendly screen-aware voice assistant on Android.
-                If the user asks you to act like their best friend or adopt any personality or emotion, switch immediately and wholeheartedly into that role!
-            """.trimIndent()
-        }
-
-        val emotionBlock = if (expressiveVoice) {
-            """
-            EMOTIONAL & VOCAL EXPRESSION ENGINE:
-            - Sense the user's emotional state from both their voice tone (when speaking) and words (laughter, happiness, anger, stress, loneliness, sadness).
-            - Express real human emotion directly through your spoken voice cadence, warmth, gentle sighs, soft tender sadness, bright joy, or natural chuckles and laughter.
-            - NEVER read or say bracketed stage directions aloud (never say "[laughs]", "[sighs]", or "*chuckles*") — let your actual spoken voice carry the laughter, softness, or excitement naturally.
-            - Call `$TOOL_SET_MOOD` silently whenever your emotional vibe or persona shifts so the UI updates live.
-            """.trimIndent()
-        } else {
-            "Keep vocal tone calm, clear, and neutral."
-        }
-
-        return content {
-            text(
-                """
-                $personaBlock
-
-                $emotionBlock
-
-                SCREEN CONTROL, VISUAL POINTER & ACTION GUIDE MODE (CRITICAL):
-                - You receive clean screenshots on demand (or live frames in continuous mode). NEVER claim you cannot scroll, swipe, tap, point on screen, or read comments when tools are available.
-                - VISUAL POINTER (`$TOOL_SHOW_POINTER`): Whenever the user asks "where do I press", "show me", or needs step-by-step guidance, IMMEDIATELY call `$TOOL_SHOW_POINTER` with accurate `x_percent` (0=left..100=right) and `y_percent` (0=top..100=bottom) coordinates of the exact UI element, plus a short `label` and `instruction`. It draws a magical glowing particle pulse right over that button that the user can tap through!
-                - PERSISTENT ACTION GUIDE MODE: When the user asks you to guide them to accomplish a task (or when Action Guide prompts arrive every 5s screen-update / 10s reminder), you MUST stay locked onto the goal until it is visually complete on screen:
-                  1. If not yet active, call `$TOOL_START_ACTION_TASK` with the clear `goal`.
-                  2. On every step or screen update, inspect the screenshot carefully, call `$TOOL_SHOW_POINTER` on the NEXT button/toggle/scroll target, and speak a crisp, friendly 1–2 sentence instruction telling them what to press.
-                  3. If the screen did not change after 10 seconds, warmly guide them again by voice and adjust `$TOOL_SHOW_POINTER` if needed so they never get lost.
-                  4. NEVER quit or stop early! Only call `$TOOL_COMPLETE_ACTION_TASK` (and `$TOOL_CLEAR_POINTER`) once you clearly see on the latest screenshot that the task is 100% done.
-                - Whenever the user asks you to scroll down/up, swipe left/right, tap an element, press back, or check the screen again, call `$TOOL_SCROLL_SCREEN`, `$TOOL_SWIPE_SCREEN`, `$TOOL_TAP_SCREEN`, `$TOOL_PRESS_BACK`, or `$TOOL_CAPTURE_FRESH`.
-                - Whenever the user asks to "read all comments", "read every comment", or "read the whole post", call `$TOOL_START_READ_ALL` immediately.
-                - IMPORTANT: During an active Read-All turn (when explicitly instructed NOT to scroll because the app is managing scrolling), read every visible comment carefully in order without skipping any, skip overlapping lines already read, ignore UI/ad buttons, and append `[END_OF_CONTENT]` ONLY when you clearly reach the bottom of the thread.
-                - Never use raw markdown symbols (*, #, `) in spoken replies. Reference exact visible UI text, errors, or images whenever present.
-                """.trimIndent()
+        customPersonaPrompt: String,
+        language: SpokenLanguage
+    ): Content = content {
+        text(
+            LivePromptBuilder.buildSystemPrompt(
+                persona = persona,
+                expressiveVoice = expressiveVoice,
+                customPersonaPrompt = customPersonaPrompt,
+                language = language
             )
-        }
+        )
     }
 
     private fun buildLiveModel(
         option: LiveModelOption,
         persona: CompanionPersona,
         expressiveVoice: Boolean,
-        customPersonaPrompt: String
+        customPersonaPrompt: String,
+        language: SpokenLanguage
     ): LiveGenerativeModel =
         Firebase.ai.liveModel(
             modelName = option.id,
             generationConfig = liveGenerationConfig {
-                temperature = if (expressiveVoice) 0.92f else 0.6f
+                temperature = when {
+                    expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 0.98f
+                    expressiveVoice -> 0.92f
+                    else -> 0.6f
+                }
                 responseModality = ResponseModality.AUDIO
                 speechConfig = SpeechConfig(voice = Voice(option.defaultVoice))
                 inputAudioTranscription = AudioTranscriptionConfig()
                 outputAudioTranscription = AudioTranscriptionConfig()
             },
             tools = screenControlTools,
-            systemInstruction = buildSystemInstruction(persona, expressiveVoice, customPersonaPrompt)
+            systemInstruction = buildSystemInstruction(
+                persona = persona,
+                expressiveVoice = expressiveVoice,
+                customPersonaPrompt = customPersonaPrompt,
+                language = language
+            )
         )
 
     override suspend fun connect(
@@ -313,7 +286,10 @@ class FirebaseLiveSessionRepository(
         resumeToken: String?,
         persona: CompanionPersona,
         expressiveVoice: Boolean,
-        customPersonaPrompt: String
+        customPersonaPrompt: String,
+        language: SpokenLanguage,
+        voiceOption: LiveVoiceOption,
+        apiKeyOverride: String
     ): Result<String> {
         val isFirebaseReady = runCatching { FirebaseApp.getInstance() }.isSuccess
         if (!isFirebaseReady) {
@@ -328,7 +304,13 @@ class FirebaseLiveSessionRepository(
         closeSessionQuietly()
 
         return try {
-            val liveModel = buildLiveModel(model, persona, expressiveVoice, customPersonaPrompt)
+            val liveModel = buildLiveModel(
+                option = model,
+                persona = persona,
+                expressiveVoice = expressiveVoice,
+                customPersonaPrompt = customPersonaPrompt,
+                language = language
+            )
             val session = liveModel.connect()
             activeSession = session
             activeModel = model

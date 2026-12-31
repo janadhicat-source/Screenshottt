@@ -7,27 +7,65 @@ enum class LiveModelOption(
     val defaultVoice: String,
     val description: String
 ) {
+    GEMINI_LIVE_1(
+        id = "gemini-live-1",
+        displayName = "Gemini Live 1",
+        badge = "SINHALA+",
+        defaultVoice = "Leda",
+        description = "Direct free-tier Gemini Live 1 WebSocket with youthful cozy prosody, laughter & natural Sinhala."
+    ),
     GEMINI_4_LIVE(
         id = "gemini-4-live",
         displayName = "Gemini 4 Live",
-        badge = "PRIMARY",
+        badge = "FIREBASE",
         defaultVoice = "Fola",
-        description = "Real-time bidirectional Live WebSocket model with instant voice, vision & barge-in."
+        description = "Keyless Firebase AI Logic bidirectional Live model with instant voice, vision & barge-in."
     ),
     GEMINI_3_8_LIVE(
         id = "gemini-3.8-live",
         displayName = "Gemini 3.8 Live",
         badge = "FALLBACK",
         defaultVoice = "Puck",
-        description = "Fast Live API fallback model (also compatible with Agent Platform endpoints)."
+        description = "Fast Live API fallback model via Firebase AI Logic."
     );
+
+    val requiresDirectApiKey: Boolean
+        get() = this == GEMINI_LIVE_1
 
     companion object {
         fun fromId(id: String): LiveModelOption = when (id) {
+            "gemini-live-1" -> GEMINI_LIVE_1
             "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-live" -> GEMINI_4_LIVE
             "gemini-3.5-flash-lite", "gemini-3.8-live" -> GEMINI_3_8_LIVE
             else -> GEMINI_4_LIVE
         }
+    }
+}
+
+enum class SpokenLanguage(
+    val label: String,
+    val shortLabel: String,
+    val code: String
+) {
+    SINHALA("Sinhala (සිංහල)", "සිංහල", "si"),
+    BILINGUAL("Sinhala + English", "සිංහල+EN", "si-en"),
+    ENGLISH("English", "English", "en")
+}
+
+enum class LiveVoiceOption(
+    val voiceId: String,
+    val subtitle: String
+) {
+    LEDA("Leda", "Youthful, cozy & teasing"),
+    AOEDE("Aoede", "Warm & expressive"),
+    ZEPHYR("Zephyr", "Soft & melodic"),
+    PUCK("Puck", "Playful & witty"),
+    KORE("Kore", "Bright & gentle"),
+    CHARON("Charon", "Deep & steady");
+
+    companion object {
+        fun fromId(id: String?): LiveVoiceOption =
+            entries.firstOrNull { it.voiceId.equals(id, ignoreCase = true) } ?: LEDA
     }
 }
 
@@ -69,7 +107,7 @@ enum class CompanionPersona(
     val subtitle: String
 ) {
     ASSISTANT("Smart Assistant", "Assistant", "Helpful, crisp screen companion"),
-    BEST_FRIEND("Best Friend", "Bestie", "Warm, playful, laughs & feels with you"),
+    BEST_FRIEND("Best Friend", "Bestie", "Cozy, cheeky young-girl bestie · giggles & reacts"),
     COACH("Hype Coach", "Coach", "Upbeat, motivating & energetic"),
     CALM_COMPANION("Calm Listener", "Calm", "Gentle, soothing & empathetic"),
     CUSTOM("Custom Persona", "Custom", "Adapts to your requested role")
@@ -115,16 +153,48 @@ enum class PointerShape {
     }
 }
 
+data class UiElementAnchor(
+    val index: Int,
+    val label: String,
+    val leftPercent: Float,
+    val topPercent: Float,
+    val rightPercent: Float,
+    val bottomPercent: Float,
+    val centerXPercent: Float,
+    val centerYPercent: Float,
+    val clickable: Boolean = true,
+    val scrollable: Boolean = false
+) {
+    fun containsPoint(xPct: Float, yPct: Float, marginPct: Float = 3.5f): Boolean =
+        xPct in (leftPercent - marginPct)..(rightPercent + marginPct) &&
+            yPct in (topPercent - marginPct)..(bottomPercent + marginPct)
+
+    fun distanceTo(xPct: Float, yPct: Float): Float {
+        val dx = centerXPercent - xPct
+        val dy = centerYPercent - yPct
+        return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+}
+
 data class ScreenPointerTarget(
     val xPercent: Float,
     val yPercent: Float,
     val radiusPercent: Float = 8f,
+    val leftPercent: Float? = null,
+    val topPercent: Float? = null,
+    val rightPercent: Float? = null,
+    val bottomPercent: Float? = null,
+    val anchorText: String = "",
+    val snappedToBounds: Boolean = false,
     val shape: PointerShape = PointerShape.RING,
     val label: String = "",
     val stepInstruction: String = "",
     val stepNumber: Int = 1,
     val updatedAtMs: Long = System.currentTimeMillis()
-)
+) {
+    val hasExplicitBounds: Boolean
+        get() = leftPercent != null && topPercent != null && rightPercent != null && bottomPercent != null
+}
 
 enum class ActionTaskStatus(val label: String) {
     IDLE("Ready"),
@@ -182,8 +252,8 @@ data class AppSettings(
     val scrollOverlapPercent: Int = 32,
     val hideOverlayDuringCapture: Boolean = true,
     val frameRateFps: Float = 1.0f,
-    val jpegQuality: Int = 68,
-    val maxFrameWidth: Int = 720,
+    val jpegQuality: Int = 80,
+    val maxFrameWidth: Int = 1080,
     val voiceOutputEnabled: Boolean = true,
     val isMuted: Boolean = false,
     val speechRate: Float = 1.05f,
@@ -191,12 +261,17 @@ data class AppSettings(
     val autoBubbleOnLeave: Boolean = true,
     val includeTranscripts: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val companionPersona: CompanionPersona = CompanionPersona.ASSISTANT,
+    val companionPersona: CompanionPersona = CompanionPersona.BEST_FRIEND,
     val expressiveVoiceEnabled: Boolean = true,
     val customPersonaPrompt: String = "",
+    val spokenLanguage: SpokenLanguage = SpokenLanguage.BILINGUAL,
+    val live1Voice: LiveVoiceOption = LiveVoiceOption.LEDA,
+    val geminiApiKey: String = "",
     val actionModeEnabled: Boolean = false,
     val actionCheckIntervalSec: Int = 5,
-    val actionNudgeIntervalSec: Int = 10
+    val actionNudgeIntervalSec: Int = 10,
+    val spotlightOverlayEnabled: Boolean = true,
+    val visualGridEnabled: Boolean = true
 )
 
 data class ChatMessage(
@@ -226,8 +301,9 @@ data class LiveSessionSnapshot(
     val activeSessionId: Long? = null,
     val connectionState: SessionConnectionState = SessionConnectionState.DISCONNECTED,
     val activeModel: LiveModelOption = LiveModelOption.GEMINI_4_LIVE,
-    val activePersona: CompanionPersona = CompanionPersona.ASSISTANT,
-    val currentMood: EmotionMood = EmotionMood.NEUTRAL,
+    val activePersona: CompanionPersona = CompanionPersona.BEST_FRIEND,
+    val activeLanguage: SpokenLanguage = SpokenLanguage.BILINGUAL,
+    val currentMood: EmotionMood = EmotionMood.WARM,
     val isUsingFallback: Boolean = false,
     val isGenerating: Boolean = false,
     val isSpeaking: Boolean = false,

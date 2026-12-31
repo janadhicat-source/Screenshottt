@@ -98,6 +98,12 @@ class VoiceOutputEngine(context: Context) {
             .trim()
         if (!isInitialized || cleanText.isBlank()) return
         try {
+            val hasSinhala = cleanText.any { it in '\u0D80'..'\u0DFF' }
+            val targetLocale = if (hasSinhala) Locale.forLanguageTag("si-LK") else Locale.US
+            val langRes = tts?.setLanguage(targetLocale)
+            if (hasSinhala && (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED)) {
+                tts?.setLanguage(Locale.US)
+            }
             applyVocalTone()
             val utteranceId = "sp_${UUID.randomUUID()}"
             tts?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)

@@ -12,7 +12,9 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveSessionSnapshot
+import com.example.data.model.LiveVoiceOption
 import com.example.data.model.SessionSummary
+import com.example.data.model.SpokenLanguage
 import com.example.data.model.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,6 +99,12 @@ class MainViewModel(
         sessionManager.switchPersona(persona, customPrompt)
     fun setExpressiveVoiceEnabled(enabled: Boolean) =
         sessionManager.setExpressiveVoiceEnabled(enabled)
+    fun switchLanguage(language: SpokenLanguage) =
+        sessionManager.switchLanguage(language)
+    fun switchLive1Voice(voice: LiveVoiceOption) =
+        sessionManager.switchLive1Voice(voice)
+    fun saveGeminiApiKey(apiKey: String) =
+        sessionManager.saveGeminiApiKey(apiKey)
     fun onDebugTokenUpdated() = sessionManager.onDebugTokenUpdated()
 
     fun setActionModeEnabled(enabled: Boolean) = sessionManager.setActionModeEnabled(enabled)
@@ -148,6 +156,14 @@ class MainViewModel(
 
     fun setHideOverlayDuringCapture(enabled: Boolean) {
         viewModelScope.launch { preferencesManager.setHideOverlayDuringCapture(enabled) }
+    }
+
+    fun setSpotlightOverlayEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setSpotlightOverlayEnabled(enabled) }
+    }
+
+    fun setVisualGridEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setVisualGridEnabled(enabled) }
     }
 
     fun updateHistoryQuery(query: String) {

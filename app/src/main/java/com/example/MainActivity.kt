@@ -405,6 +405,7 @@ private fun ScreenPulseRoot(
                             onReconnect = { viewModel.reconnect(useFallback = false) },
                             onSwitchModel = viewModel::switchPrimaryModel,
                             onSwitchPersona = { persona -> viewModel.switchPersona(persona) },
+                            onSwitchLanguage = viewModel::switchLanguage,
                             onNewSession = viewModel::startNewSession,
                             onSendPrompt = viewModel::sendPrompt,
                             onReplayVoice = viewModel::replayVoice,
@@ -430,6 +431,8 @@ private fun ScreenPulseRoot(
                             },
                             onSetCheckIntervalSec = viewModel::setActionCheckIntervalSec,
                             onSetNudgeIntervalSec = viewModel::setActionNudgeIntervalSec,
+                            onToggleSpotlight = viewModel::setSpotlightOverlayEnabled,
+                            onToggleVisualGrid = viewModel::setVisualGridEnabled,
                             onRequestOverlayPermission = { showOverlayDisclosure = true },
                             onRequestAccessibility = { showAccessibilityDisclosure = true },
                             onToggleMic = ::toggleLiveMic
@@ -476,6 +479,8 @@ private fun ScreenPulseRoot(
                             onSetCaptureMode = viewModel::setCaptureMode,
                             onSetScrollOverlap = viewModel::setScrollOverlapPercent,
                             onToggleHideOverlay = viewModel::setHideOverlayDuringCapture,
+                            onToggleSpotlight = viewModel::setSpotlightOverlayEnabled,
+                            onToggleVisualGrid = viewModel::setVisualGridEnabled,
                             onSetFrameRate = viewModel::setFrameRate,
                             onSetJpegQuality = viewModel::setJpegQuality,
                             onSetMaxWidth = viewModel::setMaxFrameWidth,
@@ -487,6 +492,9 @@ private fun ScreenPulseRoot(
                             onSetThemeMode = viewModel::setThemeMode,
                             onSwitchPersona = viewModel::switchPersona,
                             onSetExpressiveVoice = viewModel::setExpressiveVoiceEnabled,
+                            onSetLanguage = viewModel::switchLanguage,
+                            onSetLive1Voice = viewModel::switchLive1Voice,
+                            onSaveGeminiApiKey = viewModel::saveGeminiApiKey,
                             onDebugTokenUpdated = viewModel::onDebugTokenUpdated,
                             onTestFailoverReconnect = {
                                 currentTab = AppTab.LIVE
@@ -564,8 +572,9 @@ private fun ScreenPulseRoot(
             text = {
                 Text(
                     "Turn on 'ScreenPulse Screen Control' in Android Accessibility Settings (Installed apps) so we can:\n\n" +
-                        "1. Snap a clean screenshot only when you hit Send (hiding our bubble automatically).\n" +
-                        "2. Scroll, swipe, or read all comments when you ask.\n\n" +
+                        "1. Snap a clean screenshot on-demand (hiding our bubble automatically).\n" +
+                        "2. Inspect visible non-password button bounds solely during capture so glowing pointers snap cleanly onto exact buttons (zero password reading or background logging).\n" +
+                        "3. Scroll, swipe, tap, or read all comments when you ask.\n\n" +
                         "Sideloaded APK tip (Android 13+): If the toggle is greyed out as a 'Restricted setting', tap 'App Info' below → tap ⋮ (top right) → 'Allow restricted settings', then open Accessibility."
                 )
             },

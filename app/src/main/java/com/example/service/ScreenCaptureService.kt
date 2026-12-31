@@ -213,8 +213,9 @@ class ScreenCaptureService : Service() {
         val windowManager = getSystemService(WindowManager::class.java)
         val metrics = DisplayMetrics()
         val (rawWidth, rawHeight, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
-            val density = resources.displayMetrics.densityDpi
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            val density = resources.configuration.densityDpi.takeIf { it > 0 }
+                ?: resources.displayMetrics.densityDpi
             Triple(bounds.width().coerceAtLeast(360), bounds.height().coerceAtLeast(640), density)
         } else {
             @Suppress("DEPRECATION")
@@ -280,42 +281,16 @@ class ScreenCaptureService : Service() {
                 paddedBitmap
             }
 
-            val maxWidth = settings.maxFrameWidth.coerceIn(360, 1080)
-            val resizedBitmap = if (croppedBitmap.width > maxWidth) {
-                val ratio = maxWidth.toFloat() / croppedBitmap.width.toFloat()
-                val newHeight = (croppedBitmap.height * ratio).roundToInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(croppedBitmap, maxWidth, newHeight, true).also {
-                    if (it !== croppedBitmap) croppedBitmap.recycle()
-                }
-            } else {
-                croppedBitmap
-            }
-
-            val thumb = Bitmap.createScaledBitmap(resizedBitmap, 16, 16, true)
-            val lumGrid = IntArray(16 * 16)
-            for (y in 0 until 16) {
-                for (x in 0 until 16) {
-                    val px = thumb.getPixel(x, y)
-                    lumGrid[y * 16 + x] =
-                        (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                }
-            }
-            thumb.recycle()
-
-            val outStream = ByteArrayOutputStream()
-            resizedBitmap.compress(Bitmap.CompressFormat.JPEG, settings.jpegQuality, outStream)
-            val jpegBytes = outStream.toByteArray()
-            val finalW = resizedBitmap.width
-            val finalH = resizedBitmap.height
-            resizedBitmap.recycle()
-
-            ScreenControlBridge.latestMediaProjectionFrame = CapturedFrame(
-                jpegBytes = jpegBytes,
-                width = finalW,
-                height = finalH,
-                luminanceGrid = lumGrid
+            val frame = ScreenGridAnnotator.processAndEncodeFrame(
+                source = croppedBitmap,
+                maxWidth = settings.maxFrameWidth,
+                jpegQuality = settings.jpegQuality,
+                drawGrid = settings.visualGridEnabled,
+                uiAnchors = ScreenControlBridge.latestUiAnchors
             )
-            sessionManager.onCompressedFrame(jpegBytes, finalW, finalH)
+
+            ScreenControlBridge.latestMediaProjectionFrame = frame
+            sessionManager.onCompressedFrame(frame.jpegBytes, frame.width, frame.height)
         } catch (e: Exception) {
             Log.e(TAG, "Frame processing failed", e)
         } finally {

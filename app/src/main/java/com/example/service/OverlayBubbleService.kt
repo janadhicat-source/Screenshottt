@@ -196,13 +196,18 @@ class OverlayBubbleService : Service() {
             sizePx,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = screenWidth() - sizePx - marginPx
             y = (screenHeight() * 0.28f).toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
         }
+        broadcastBubbleCenter(params, sizePx)
 
         val ringDrawable = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -287,6 +292,7 @@ class OverlayBubbleService : Service() {
                     params.x = (initialX + dx).coerceIn(0, screenWidth() - sizePx)
                     params.y = (initialY + dy).coerceIn(dp(48), screenHeight() - sizePx - dp(64))
                     runCatching { windowManager.updateViewLayout(container, params) }
+                    broadcastBubbleCenter(params, sizePx)
                     if (isSheetExpanded) {
                         positionSheetNearBubble()
                     }
@@ -338,10 +344,20 @@ class OverlayBubbleService : Service() {
             addUpdateListener { animator ->
                 params.x = animator.animatedValue as Int
                 runCatching { windowManager.updateViewLayout(view, params) }
+                broadcastBubbleCenter(params, bubbleSize)
                 if (isSheetExpanded) positionSheetNearBubble()
             }
             start()
         }
+    }
+
+    private fun broadcastBubbleCenter(params: WindowManager.LayoutParams, bubbleSize: Int) {
+        val w = screenWidth().toFloat().coerceAtLeast(1f)
+        val h = screenHeight().toFloat().coerceAtLeast(1f)
+        val cx = (params.x + bubbleSize * 0.5f) / w
+        val cy = (params.y + bubbleSize * 0.5f) / h
+        ScreenControlBridge.updateBubbleNormCenter(cx, cy)
+        magicPointerView?.updateBubbleCenter(cx, cy)
     }
 
     private fun toggleChatSheet() {
@@ -651,7 +667,11 @@ class OverlayBubbleService : Service() {
         isSheetExpanded = false
     }
 
-    private fun syncMagicPointerOverlay(target: ScreenPointerTarget?, guidingActive: Boolean) {
+    private fun syncMagicPointerOverlay(
+        target: ScreenPointerTarget?,
+        guidingActive: Boolean,
+        spotlightEnabled: Boolean
+    ) {
         if (target != null || guidingActive) {
             if (magicPointerView == null) {
                 val overlay = MagicPointerOverlayView(this)
@@ -666,15 +686,20 @@ class OverlayBubbleService : Service() {
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    }
                 }
                 val added = runCatching { windowManager.addView(overlay, params) }.isSuccess
                 if (added) {
                     magicPointerView = overlay
+                    val (bx, by) = ScreenControlBridge.bubbleNormCenter.value
+                    overlay.updateBubbleCenter(bx, by)
                 } else {
                     return
                 }
             }
-            magicPointerView?.updateState(target, guidingActive)
+            magicPointerView?.updateState(target, guidingActive, spotlight = spotlightEnabled)
         } else {
             magicPointerView?.let { view ->
                 runCatching { windowManager.removeView(view) }
@@ -689,7 +714,11 @@ class OverlayBubbleService : Service() {
                 snap to prefs
             }.collect { (snap, prefs) ->
                 val isActionGuiding = snap.actionGuide.status == ActionTaskStatus.GUIDING
-                syncMagicPointerOverlay(snap.actionGuide.activePointer, isActionGuiding)
+                syncMagicPointerOverlay(
+                    target = snap.actionGuide.activePointer,
+                    guidingActive = isActionGuiding,
+                    spotlightEnabled = prefs.spotlightOverlayEnabled
+                )
 
                 val ringColor = when {
                     isActionGuiding -> Color.parseColor("#A78BFA")
@@ -868,9 +897,17 @@ class OverlayBubbleService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-    private fun screenWidth(): Int = resources.displayMetrics.widthPixels
+    private fun screenWidth(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        windowManager.maximumWindowMetrics.bounds.width().coerceAtLeast(360)
+    } else {
+        resources.displayMetrics.widthPixels
+    }
 
-    private fun screenHeight(): Int = resources.displayMetrics.heightPixels
+    private fun screenHeight(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        windowManager.maximumWindowMetrics.bounds.height().coerceAtLeast(640)
+    } else {
+        resources.displayMetrics.heightPixels
+    }
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(

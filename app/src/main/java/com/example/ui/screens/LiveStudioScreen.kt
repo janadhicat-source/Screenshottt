@@ -93,6 +93,7 @@ import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveSessionSnapshot
 import com.example.data.model.MessageRole
 import com.example.data.model.SessionConnectionState
+import com.example.data.model.SpokenLanguage
 import com.example.ui.components.FirebaseNoticeBanner
 import com.example.ui.components.PulseWaveform
 import com.example.ui.components.StatusPill
@@ -107,10 +108,10 @@ import java.util.Date
 import java.util.Locale
 
 private val quickPrompts = listOf(
+    "Read this article like my bestie",
+    "සිංහලෙන් කතා කරමුද?",
     "Read all comments",
-    "Act like my best friend",
-    "Scroll down and read top reply",
-    "Summarize what's on my screen"
+    "Show me where to tap"
 )
 
 @Composable
@@ -134,6 +135,7 @@ fun LiveStudioScreen(
     onReconnect: () -> Unit,
     onSwitchModel: (LiveModelOption) -> Unit,
     onSwitchPersona: (CompanionPersona) -> Unit,
+    onSwitchLanguage: (SpokenLanguage) -> Unit,
     onNewSession: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onReplayVoice: (String) -> Unit,
@@ -200,6 +202,24 @@ fun LiveStudioScreen(
                                 text = "${snapshot.activeModel.id} ⇄",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        val languages = SpokenLanguage.entries
+                        val nextLangIdx = (languages.indexOf(settings.spokenLanguage) + 1) % languages.size
+                        val nextLang = languages[nextLangIdx]
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSwitchLanguage(nextLang) }
+                                .testTag("language_switcher_pill"),
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = settings.spokenLanguage.shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }

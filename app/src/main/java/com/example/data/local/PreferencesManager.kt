@@ -9,10 +9,13 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.data.model.AppSettings
 import com.example.data.model.CaptureMode
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
+import com.example.data.model.LiveVoiceOption
+import com.example.data.model.SpokenLanguage
 import com.example.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -40,15 +43,27 @@ class PreferencesManager(private val context: Context) {
         val COMPANION_PERSONA = stringPreferencesKey("companion_persona")
         val EXPRESSIVE_VOICE = booleanPreferencesKey("expressive_voice")
         val CUSTOM_PERSONA_PROMPT = stringPreferencesKey("custom_persona_prompt")
+        val SPOKEN_LANGUAGE = stringPreferencesKey("spoken_language")
+        val LIVE1_VOICE = stringPreferencesKey("live1_voice")
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val ACTION_MODE_ENABLED = booleanPreferencesKey("action_mode_enabled")
         val ACTION_CHECK_INTERVAL_SEC = intPreferencesKey("action_check_interval_sec")
         val ACTION_NUDGE_INTERVAL_SEC = intPreferencesKey("action_nudge_interval_sec")
+        val SPOTLIGHT_OVERLAY_ENABLED = booleanPreferencesKey("spotlight_overlay_enabled")
+        val VISUAL_GRID_ENABLED = booleanPreferencesKey("visual_grid_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val buildKey = BuildConfig.GEMINI_API_KEY.trim()
+        val hasBuildKey = buildKey.isNotEmpty() && !buildKey.equals("YOUR_GEMINI_API_KEY", ignoreCase = true)
+        val defaultPrimary = if (hasBuildKey) {
+            LiveModelOption.GEMINI_LIVE_1.id
+        } else {
+            LiveModelOption.GEMINI_4_LIVE.id
+        }
         AppSettings(
             primaryModel = LiveModelOption.fromId(
-                prefs[Keys.PRIMARY_MODEL] ?: LiveModelOption.GEMINI_4_LIVE.id
+                prefs[Keys.PRIMARY_MODEL] ?: defaultPrimary
             ),
             fallbackModel = LiveModelOption.fromId(
                 prefs[Keys.FALLBACK_MODEL] ?: LiveModelOption.GEMINI_3_8_LIVE.id
@@ -59,8 +74,8 @@ class PreferencesManager(private val context: Context) {
             scrollOverlapPercent = (prefs[Keys.SCROLL_OVERLAP_PCT] ?: 32).coerceIn(15, 50),
             hideOverlayDuringCapture = prefs[Keys.HIDE_OVERLAY_CAPTURE] ?: true,
             frameRateFps = (prefs[Keys.FRAME_RATE_FPS] ?: 1.0f).coerceIn(0.5f, 3.0f),
-            jpegQuality = (prefs[Keys.JPEG_QUALITY] ?: 68).coerceIn(30, 90),
-            maxFrameWidth = (prefs[Keys.MAX_FRAME_WIDTH] ?: 720).coerceIn(360, 1080),
+            jpegQuality = (prefs[Keys.JPEG_QUALITY] ?: 80).coerceIn(30, 90),
+            maxFrameWidth = (prefs[Keys.MAX_FRAME_WIDTH] ?: 1080).coerceIn(360, 1080),
             voiceOutputEnabled = prefs[Keys.VOICE_OUTPUT] ?: true,
             isMuted = prefs[Keys.IS_MUTED] ?: false,
             speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.05f).coerceIn(0.75f, 1.5f),
@@ -71,13 +86,20 @@ class PreferencesManager(private val context: Context) {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name)
             }.getOrDefault(ThemeMode.DARK),
             companionPersona = runCatching {
-                CompanionPersona.valueOf(prefs[Keys.COMPANION_PERSONA] ?: CompanionPersona.ASSISTANT.name)
-            }.getOrDefault(CompanionPersona.ASSISTANT),
+                CompanionPersona.valueOf(prefs[Keys.COMPANION_PERSONA] ?: CompanionPersona.BEST_FRIEND.name)
+            }.getOrDefault(CompanionPersona.BEST_FRIEND),
             expressiveVoiceEnabled = prefs[Keys.EXPRESSIVE_VOICE] ?: true,
             customPersonaPrompt = prefs[Keys.CUSTOM_PERSONA_PROMPT] ?: "",
+            spokenLanguage = runCatching {
+                SpokenLanguage.valueOf(prefs[Keys.SPOKEN_LANGUAGE] ?: SpokenLanguage.BILINGUAL.name)
+            }.getOrDefault(SpokenLanguage.BILINGUAL),
+            live1Voice = LiveVoiceOption.fromId(prefs[Keys.LIVE1_VOICE]),
+            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
             actionModeEnabled = prefs[Keys.ACTION_MODE_ENABLED] ?: false,
             actionCheckIntervalSec = (prefs[Keys.ACTION_CHECK_INTERVAL_SEC] ?: 5).coerceIn(3, 15),
-            actionNudgeIntervalSec = (prefs[Keys.ACTION_NUDGE_INTERVAL_SEC] ?: 10).coerceIn(6, 25)
+            actionNudgeIntervalSec = (prefs[Keys.ACTION_NUDGE_INTERVAL_SEC] ?: 10).coerceIn(6, 25),
+            spotlightOverlayEnabled = prefs[Keys.SPOTLIGHT_OVERLAY_ENABLED] ?: true,
+            visualGridEnabled = prefs[Keys.VISUAL_GRID_ENABLED] ?: true
         )
     }
 
@@ -154,6 +176,18 @@ class PreferencesManager(private val context: Context) {
         context.dataStore.edit { it[Keys.EXPRESSIVE_VOICE] = enabled }
     }
 
+    suspend fun setSpokenLanguage(language: SpokenLanguage) {
+        context.dataStore.edit { it[Keys.SPOKEN_LANGUAGE] = language.name }
+    }
+
+    suspend fun setLive1Voice(voice: LiveVoiceOption) {
+        context.dataStore.edit { it[Keys.LIVE1_VOICE] = voice.voiceId }
+    }
+
+    suspend fun setGeminiApiKey(apiKey: String) {
+        context.dataStore.edit { it[Keys.GEMINI_API_KEY] = apiKey.trim() }
+    }
+
     suspend fun setActionModeEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.ACTION_MODE_ENABLED] = enabled }
     }
@@ -164,5 +198,13 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setActionNudgeIntervalSec(seconds: Int) {
         context.dataStore.edit { it[Keys.ACTION_NUDGE_INTERVAL_SEC] = seconds.coerceIn(6, 25) }
+    }
+
+    suspend fun setSpotlightOverlayEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPOTLIGHT_OVERLAY_ENABLED] = enabled }
+    }
+
+    suspend fun setVisualGridEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VISUAL_GRID_ENABLED] = enabled }
     }
 }

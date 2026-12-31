@@ -2,6 +2,8 @@ package com.example.data.live
 
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
+import com.example.data.model.LiveVoiceOption
+import com.example.data.model.SpokenLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -30,7 +32,8 @@ sealed interface LiveServerEvent {
 }
 
 /**
- * Single real-time bidirectional interface for Gemini Live API WebSocket sessions.
+ * Single real-time bidirectional interface for Gemini Live API WebSocket sessions
+ * (supports both Firebase AI Logic Live models and direct free-tier Gemini Live 1).
  */
 interface AiRepository {
     val isPlaceholderBackend: Boolean
@@ -43,7 +46,10 @@ interface AiRepository {
         resumeToken: String?,
         persona: CompanionPersona = CompanionPersona.ASSISTANT,
         expressiveVoice: Boolean = true,
-        customPersonaPrompt: String = ""
+        customPersonaPrompt: String = "",
+        language: SpokenLanguage = SpokenLanguage.BILINGUAL,
+        voiceOption: LiveVoiceOption = LiveVoiceOption.AOEDE,
+        apiKeyOverride: String = ""
     ): Result<String>
 
     suspend fun sendTextTurn(prompt: String)

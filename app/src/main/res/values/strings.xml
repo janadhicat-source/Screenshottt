@@ -1,13 +1,15 @@
 <resources>
     <string name="app_name">ScreenPulse Live</string>
     <string name="accessibility_service_label">ScreenPulse Screen Control</string>
-    <string name="accessibility_service_description">Lets ScreenPulse Live take a single screenshot only when you submit a question (saving battery) and perform scroll, swipe, or back gestures when you ask (such as reading all comments until you say stop). Does not read passwords, keystrokes, or window text trees.</string>
+    <string name="accessibility_service_description">Lets ScreenPulse Live take an on-demand screenshot only when you ask or Action Guide checks progress, read visible non-password button bounds solely to snap glowing pointers onto exact buttons, and perform scroll, tap, or back gestures on request. Never reads password fields, keystrokes, or background activity.</string>
     <string name="action_tab_label">Action</string>
     <string name="action_mode_title">Action Guide Mode</string>
-    <string name="action_mode_subtitle">Stays locked on your task with 5s screen checks, 10s voice guidance, and glowing on-screen pointers until finished.</string>
+    <string name="action_mode_subtitle">Stays locked on your task with 5s screen checks, 10s voice nudges, spotlight laser pointers, and exact button snapping until finished.</string>
     <string name="action_goal_hint">What should I guide you to do? (e.g. Turn off Facebook notifications)</string>
     <string name="action_start_button">Start Guided Task</string>
     <string name="action_stop_button">Stop Task</string>
     <string name="action_preview_pointer">Test Magic Pulse</string>
+    <string name="voice_language_label">Voice &amp; Pronunciation Language</string>
+    <string name="gemini_live1_key_title">Gemini Live 1 Free-Tier Key</string>
 </resources>
 

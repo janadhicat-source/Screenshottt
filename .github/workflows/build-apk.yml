@@ -42,11 +42,11 @@ jobs:
             exit 1
           fi
 
-          if ! grep -q "com.aistudio.screenpulselive.k7m4qx.lwyeuh" app/google-services.json; then
-            echo "::error::app/google-services.json does not contain package_name com.aistudio.screenpulselive.k7m4qx.lwyeuh."
+          if ! grep -q "com.aistudio.screenpulselive.k7m4qx.tmlxcm" app/google-services.json; then
+            echo "::error::app/google-services.json does not contain package_name com.aistudio.screenpulselive.k7m4qx.tmlxcm."
             exit 1
           fi
-          echo "Verified app/google-services.json for com.aistudio.screenpulselive.k7m4qx.lwyeuh."
+          echo "Verified app/google-services.json for com.aistudio.screenpulselive.k7m4qx.tmlxcm."
 
       - name: Ensure debug keystore exists
         env:

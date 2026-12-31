@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.live.readAppCheckDebugToken
 import com.example.data.live.resetAppCheckDebugToken
 import com.example.data.live.saveAppCheckDebugToken
@@ -72,10 +73,14 @@ import com.example.data.model.AppSettings
 import com.example.data.model.CaptureMode
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
+import com.example.data.model.LiveVoiceOption
+import com.example.data.model.SpokenLanguage
 import com.example.data.model.ThemeMode
+import com.example.ui.components.GeminiLive1ConfigCard
 import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.ShieldAmber
 import com.example.ui.theme.StopCoral
+import androidx.compose.ui.res.stringResource
 import kotlin.math.roundToInt
 
 @Composable
@@ -92,6 +97,8 @@ fun SettingsGuideScreen(
     onSetCaptureMode: (CaptureMode) -> Unit,
     onSetScrollOverlap: (Int) -> Unit,
     onToggleHideOverlay: (Boolean) -> Unit,
+    onToggleSpotlight: (Boolean) -> Unit,
+    onToggleVisualGrid: (Boolean) -> Unit,
     onSetFrameRate: (Float) -> Unit,
     onSetJpegQuality: (Int) -> Unit,
     onSetMaxWidth: (Int) -> Unit,
@@ -103,6 +110,9 @@ fun SettingsGuideScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSwitchPersona: (CompanionPersona, String?) -> Unit,
     onSetExpressiveVoice: (Boolean) -> Unit,
+    onSetLanguage: (SpokenLanguage) -> Unit,
+    onSetLive1Voice: (LiveVoiceOption) -> Unit,
+    onSaveGeminiApiKey: (String) -> Unit,
     onDebugTokenUpdated: () -> Unit,
     onTestFailoverReconnect: () -> Unit,
     modifier: Modifier = Modifier
@@ -142,7 +152,7 @@ fun SettingsGuideScreen(
                 ) {
                     PermissionRow(
                         title = "Screen Control & Snapshots",
-                        subtitle = "AccessibilityService for on-demand screenshots & scroll/swipe gestures",
+                        subtitle = "AccessibilityService for on-demand screenshots, button bounds snapping & scroll/tap gestures",
                         granted = hasAccessibilityPermission,
                         actionLabel = if (hasAccessibilityPermission) "Active" else "Enable",
                         onAction = onRequestAccessibilityPermission,
@@ -222,6 +232,33 @@ fun SettingsGuideScreen(
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.voice_language_label),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpokenLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = settings.spokenLanguage == lang,
+                                onClick = { onSetLanguage(lang) },
+                                label = {
+                                    Text(
+                                        text = lang.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("settings_language_${lang.name.lowercase()}")
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = settings.companionPersona.subtitle,
@@ -255,6 +292,15 @@ fun SettingsGuideScreen(
                         }
                     }
                 }
+            }
+
+            // Gemini Live 1 Voice & Free-Tier API Key
+            item {
+                GeminiLive1ConfigCard(
+                    settings = settings,
+                    onSelectVoice = onSetLive1Voice,
+                    onSaveApiKey = onSaveGeminiApiKey
+                )
             }
 
             // Live Model Routing
@@ -383,6 +429,22 @@ fun SettingsGuideScreen(
                         onCheckedChange = onToggleHideOverlay
                     )
 
+                    SwitchSettingRow(
+                        title = "Spotlight Dimming Vignette",
+                        subtitle = "Dim screen outside the highlighted target with laser tether & stardust",
+                        checked = settings.spotlightOverlayEnabled,
+                        onCheckedChange = onToggleSpotlight,
+                        switchTestTag = "settings_spotlight_switch"
+                    )
+
+                    SwitchSettingRow(
+                        title = "Precision Coordinate Grid",
+                        subtitle = "Annotate outbound frames with subtle 0–100 rulers for exact button targeting",
+                        checked = settings.visualGridEnabled,
+                        onCheckedChange = onToggleVisualGrid,
+                        switchTestTag = "settings_grid_switch"
+                    )
+
                     Spacer(modifier = Modifier.height(8.dp))
 
                     SliderSettingRow(
@@ -419,7 +481,7 @@ fun SettingsGuideScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Max Resized Width",
+                        text = "Max Resized Width (1080px crisp on QHD+)",
                         style = MaterialTheme.typography.labelLarge
                     )
                     Spacer(modifier = Modifier.height(6.dp))
@@ -433,7 +495,7 @@ fun SettingsGuideScreen(
                                 onClick = { onSetMaxWidth(width) },
                                 label = {
                                     Text(
-                                        text = "${width}px",
+                                        text = if (width == 1080) "1080px ★" else "${width}px",
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 },
@@ -549,8 +611,8 @@ fun SettingsGuideScreen(
                     icon = Icons.Filled.Gavel,
                     body = """
                         • Prominent Disclosure: Explain why Screen Control (Accessibility), screen capture, and SYSTEM_ALERT_WINDOW are needed before opening system settings.
-                        • Least-privilege Accessibility: ScreenPulse sets canRetrieveWindowContent="false" so it never scrapes passwords, keystrokes, or background text trees.
-                        • User-initiated actions only: Screenshots and scroll/swipe gestures run strictly when you submit a prompt, tap Read All, or issue a gesture command.
+                        • Least-privilege Accessibility: ScreenPulse inspects only visible non-password clickable bounds strictly at the moment of an on-demand capture—never scraping keystrokes, passwords, or background events.
+                        • User-initiated actions only: Screenshots, bounds snapping, and scroll/tap gestures run only when you submit a prompt, tap Read All, or run an active Action Guide task.
                         • Overlay integrity: The floating bubble hides itself automatically before every snapshot so it never obscures the underlying app.
                     """.trimIndent()
                 )
@@ -672,7 +734,8 @@ private fun SwitchSettingRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -695,7 +758,8 @@ private fun SwitchSettingRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = onCheckedChange,
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
         )
     }
 }
