@@ -155,7 +155,7 @@ class FirebaseLiveSessionRepository(
                         description = "Reports the emotional tone and optional companion role you are expressing in your voice right now.",
                         parameters = mapOf(
                             "mood" to Schema.enumeration(
-                                values = listOf("warm", "laughing", "empathetic", "excited", "sad", "calm", "neutral"),
+                                values = listOf("warm", "flirty", "clingy", "pouty", "laughing", "empathetic", "excited", "sad", "calm", "neutral"),
                                 description = "Your active emotional tone matching the user's situation."
                             ),
                             "persona" to Schema.string(
@@ -163,6 +163,49 @@ class FirebaseLiveSessionRepository(
                             )
                         ),
                         optionalParameters = listOf("persona")
+                    ),
+                    FunctionDeclaration(
+                        name = LivePromptBuilder.TOOL_SAVE_MEMORY,
+                        description = "Silently saves a personal fact, pet name/nickname, preference, inside joke, or promise about the user so you truly remember them across sessions.",
+                        parameters = mapOf(
+                            "category" to Schema.enumeration(
+                                values = listOf("user_fact", "nickname", "inside_joke", "preference", "her_thought", "promise"),
+                                description = "Memory category."
+                            ),
+                            "content" to Schema.string(
+                                description = "Short clear note to remember forever (e.g. 'Loves iced coffee late at night', 'Hates Monday meetings')."
+                            ),
+                            "user_nickname" to Schema.string(
+                                description = "Optional pet name or nickname to call the user going forward."
+                            ),
+                            "importance" to Schema.integer(
+                                description = "1 to 5 importance (5 for name, core feelings, inside jokes)."
+                            )
+                        ),
+                        optionalParameters = listOf("user_nickname", "importance")
+                    ),
+                    FunctionDeclaration(
+                        name = LivePromptBuilder.TOOL_EXPRESS_STATE,
+                        description = "Updates your living emotional state, playful inner thought, what you are currently doing/feeling, and closeness shift so the UI reflects your real-person vibe.",
+                        parameters = mapOf(
+                            "mood" to Schema.enumeration(
+                                values = listOf("warm", "flirty", "clingy", "pouty", "laughing", "empathetic", "excited", "sad", "calm", "neutral"),
+                                description = "Current vocal mood."
+                            ),
+                            "vibe_tag" to Schema.string(
+                                description = "Short 2-4 word vibe label (e.g. 'Flirty & Teasing', 'Missing You ♡', 'Fake Pouty', 'Giggling')."
+                            ),
+                            "inner_thought" to Schema.string(
+                                description = "Short playful or affectionate thought on your mind right now (shown on your live vibe ticker)."
+                            ),
+                            "activity" to Schema.string(
+                                description = "Optional playful activity (e.g. 'Daydreaming beside you', 'Peeking at your screen')."
+                            ),
+                            "affection_delta" to Schema.integer(
+                                description = "Closeness shift from -2 to +5 based on how sweet, fun, or distant the moment is."
+                            )
+                        ),
+                        optionalParameters = listOf("activity", "affection_delta")
                     ),
                     FunctionDeclaration(
                         name = TOOL_SHOW_POINTER,
@@ -240,14 +283,16 @@ class FirebaseLiveSessionRepository(
         persona: CompanionPersona,
         expressiveVoice: Boolean,
         customPersonaPrompt: String,
-        language: SpokenLanguage
+        language: SpokenLanguage,
+        companionContextPrompt: String
     ): Content = content {
         text(
             LivePromptBuilder.buildSystemPrompt(
                 persona = persona,
                 expressiveVoice = expressiveVoice,
                 customPersonaPrompt = customPersonaPrompt,
-                language = language
+                language = language,
+                companionContextPrompt = companionContextPrompt
             )
         )
     }
@@ -257,7 +302,8 @@ class FirebaseLiveSessionRepository(
         persona: CompanionPersona,
         expressiveVoice: Boolean,
         customPersonaPrompt: String,
-        language: SpokenLanguage
+        language: SpokenLanguage,
+        companionContextPrompt: String
     ): LiveGenerativeModel =
         Firebase.ai.liveModel(
             modelName = option.id,
@@ -277,7 +323,8 @@ class FirebaseLiveSessionRepository(
                 persona = persona,
                 expressiveVoice = expressiveVoice,
                 customPersonaPrompt = customPersonaPrompt,
-                language = language
+                language = language,
+                companionContextPrompt = companionContextPrompt
             )
         )
 
@@ -289,7 +336,8 @@ class FirebaseLiveSessionRepository(
         customPersonaPrompt: String,
         language: SpokenLanguage,
         voiceOption: LiveVoiceOption,
-        apiKeyOverride: String
+        apiKeyOverride: String,
+        companionContextPrompt: String
     ): Result<String> {
         val isFirebaseReady = runCatching { FirebaseApp.getInstance() }.isSuccess
         if (!isFirebaseReady) {
@@ -309,7 +357,8 @@ class FirebaseLiveSessionRepository(
                 persona = persona,
                 expressiveVoice = expressiveVoice,
                 customPersonaPrompt = customPersonaPrompt,
-                language = language
+                language = language,
+                companionContextPrompt = companionContextPrompt
             )
             val session = liveModel.connect()
             activeSession = session

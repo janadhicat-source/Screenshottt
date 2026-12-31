@@ -51,6 +51,13 @@ class PreferencesManager(private val context: Context) {
         val ACTION_NUDGE_INTERVAL_SEC = intPreferencesKey("action_nudge_interval_sec")
         val SPOTLIGHT_OVERLAY_ENABLED = booleanPreferencesKey("spotlight_overlay_enabled")
         val VISUAL_GRID_ENABLED = booleanPreferencesKey("visual_grid_enabled")
+        val COMPANION_NAME = stringPreferencesKey("companion_name")
+        val USER_NICKNAME = stringPreferencesKey("user_nickname")
+        val CLINGY_FLIRTY_ENABLED = booleanPreferencesKey("clingy_flirty_enabled")
+        val PROACTIVE_REACH_OUT_ENABLED = booleanPreferencesKey("proactive_reach_out_enabled")
+        val PROACTIVE_INTERVAL_SEC = intPreferencesKey("proactive_interval_sec")
+        val AFFECTION_LEVEL = intPreferencesKey("affection_level")
+        val LAST_INTERACTION_MS = stringPreferencesKey("last_interaction_ms")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -99,8 +106,21 @@ class PreferencesManager(private val context: Context) {
             actionCheckIntervalSec = (prefs[Keys.ACTION_CHECK_INTERVAL_SEC] ?: 5).coerceIn(3, 15),
             actionNudgeIntervalSec = (prefs[Keys.ACTION_NUDGE_INTERVAL_SEC] ?: 10).coerceIn(6, 25),
             spotlightOverlayEnabled = prefs[Keys.SPOTLIGHT_OVERLAY_ENABLED] ?: true,
-            visualGridEnabled = prefs[Keys.VISUAL_GRID_ENABLED] ?: true
+            visualGridEnabled = prefs[Keys.VISUAL_GRID_ENABLED] ?: true,
+            companionName = prefs[Keys.COMPANION_NAME]?.takeIf { it.isNotBlank() } ?: "Maya",
+            userNickname = prefs[Keys.USER_NICKNAME] ?: "",
+            clingyFlirtyEnabled = prefs[Keys.CLINGY_FLIRTY_ENABLED] ?: true,
+            proactiveReachOutEnabled = prefs[Keys.PROACTIVE_REACH_OUT_ENABLED] ?: true,
+            proactiveIntervalSec = (prefs[Keys.PROACTIVE_INTERVAL_SEC] ?: 30).coerceIn(15, 90)
         )
+    }
+
+    val affectionLevelFlow: Flow<Int> = context.dataStore.data.map { prefs ->
+        (prefs[Keys.AFFECTION_LEVEL] ?: 64).coerceIn(10, 100)
+    }
+
+    val lastInteractionMsFlow: Flow<Long> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LAST_INTERACTION_MS]?.toLongOrNull() ?: System.currentTimeMillis()
     }
 
     suspend fun setPrimaryModel(model: LiveModelOption) {
@@ -206,5 +226,40 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setVisualGridEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.VISUAL_GRID_ENABLED] = enabled }
+    }
+
+    suspend fun setCompanionName(name: String) {
+        val clean = name.trim().take(24).ifBlank { "Maya" }
+        context.dataStore.edit { it[Keys.COMPANION_NAME] = clean }
+    }
+
+    suspend fun setUserNickname(nickname: String) {
+        context.dataStore.edit { it[Keys.USER_NICKNAME] = nickname.trim().take(28) }
+    }
+
+    suspend fun setClingyFlirtyEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CLINGY_FLIRTY_ENABLED] = enabled }
+    }
+
+    suspend fun setProactiveReachOutEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PROACTIVE_REACH_OUT_ENABLED] = enabled }
+    }
+
+    suspend fun setProactiveIntervalSec(seconds: Int) {
+        context.dataStore.edit { it[Keys.PROACTIVE_INTERVAL_SEC] = seconds.coerceIn(15, 90) }
+    }
+
+    suspend fun adjustAffection(delta: Int): Int {
+        var result = 64
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.AFFECTION_LEVEL] ?: 64).coerceIn(10, 100)
+            result = (current + delta).coerceIn(10, 100)
+            prefs[Keys.AFFECTION_LEVEL] = result
+        }
+        return result
+    }
+
+    suspend fun recordInteraction(timestampMs: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { it[Keys.LAST_INTERACTION_MS] = timestampMs.toString() }
     }
 }

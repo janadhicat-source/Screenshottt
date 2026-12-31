@@ -54,4 +54,22 @@ interface SessionDao {
 
     @Query("DELETE FROM sessions")
     suspend fun clearAllSessions()
+
+    @Query("SELECT * FROM companion_memories ORDER BY importance DESC, lastRecalledAtMs DESC, createdAtMs DESC")
+    fun observeCompanionMemories(): Flow<List<CompanionMemoryEntity>>
+
+    @Query("SELECT * FROM companion_memories ORDER BY importance DESC, lastRecalledAtMs DESC, createdAtMs DESC LIMIT :limit")
+    suspend fun getTopCompanionMemories(limit: Int): List<CompanionMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCompanionMemory(memory: CompanionMemoryEntity): Long
+
+    @Query("UPDATE companion_memories SET lastRecalledAtMs = :timestampMs WHERE id = :memoryId")
+    suspend fun touchCompanionMemory(memoryId: Long, timestampMs: Long)
+
+    @Query("DELETE FROM companion_memories WHERE id = :memoryId")
+    suspend fun deleteCompanionMemoryById(memoryId: Long)
+
+    @Query("DELETE FROM companion_memories")
+    suspend fun clearAllCompanionMemories()
 }

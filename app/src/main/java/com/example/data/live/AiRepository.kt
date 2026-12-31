@@ -49,7 +49,8 @@ interface AiRepository {
         customPersonaPrompt: String = "",
         language: SpokenLanguage = SpokenLanguage.BILINGUAL,
         voiceOption: LiveVoiceOption = LiveVoiceOption.AOEDE,
-        apiKeyOverride: String = ""
+        apiKeyOverride: String = "",
+        companionContextPrompt: String = ""
     ): Result<String>
 
     suspend fun sendTextTurn(prompt: String)

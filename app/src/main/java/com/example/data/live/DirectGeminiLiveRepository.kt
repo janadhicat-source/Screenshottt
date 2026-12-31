@@ -96,7 +96,8 @@ class DirectGeminiLiveRepository(
         customPersonaPrompt: String,
         language: SpokenLanguage,
         voiceOption: LiveVoiceOption,
-        apiKeyOverride: String
+        apiKeyOverride: String,
+        companionContextPrompt: String
     ): Result<String> {
         val effectiveKey = LivePromptBuilder.resolveEffectiveApiKey(apiKeyOverride)
         if (effectiveKey.isBlank()) {
@@ -122,7 +123,8 @@ class DirectGeminiLiveRepository(
             persona = persona,
             expressiveVoice = expressiveVoice,
             customPersonaPrompt = customPersonaPrompt,
-            language = language
+            language = language,
+            companionContextPrompt = companionContextPrompt
         ).toString()
 
         val request = Request.Builder().url(wsUrl).build()
@@ -493,13 +495,15 @@ class DirectGeminiLiveRepository(
         persona: CompanionPersona,
         expressiveVoice: Boolean,
         customPersonaPrompt: String,
-        language: SpokenLanguage
+        language: SpokenLanguage,
+        companionContextPrompt: String
     ): JsonObject {
         val systemPrompt = LivePromptBuilder.buildSystemPrompt(
             persona = persona,
             expressiveVoice = expressiveVoice,
             customPersonaPrompt = customPersonaPrompt,
-            language = language
+            language = language,
+            companionContextPrompt = companionContextPrompt
         )
         return buildJsonObject {
             put("setup", buildJsonObject {
@@ -591,11 +595,40 @@ class DirectGeminiLiveRepository(
             properties = mapOf(
                 "mood" to schemaEnum(
                     "Active emotional tone.",
-                    listOf("warm", "laughing", "empathetic", "excited", "sad", "calm", "neutral")
+                    listOf("warm", "flirty", "clingy", "pouty", "laughing", "empathetic", "excited", "sad", "calm", "neutral")
                 ),
                 "persona" to schemaString("Optional role adopted (e.g. 'best_friend', 'coach', 'calm', 'assistant').")
             ),
             required = listOf("mood")
+        ))
+        add(toolDecl(
+            name = LivePromptBuilder.TOOL_SAVE_MEMORY,
+            description = "Silently saves a personal fact, pet name/nickname, preference, inside joke, or promise about the user so you remember them across sessions.",
+            properties = mapOf(
+                "category" to schemaEnum(
+                    "Memory category.",
+                    listOf("user_fact", "nickname", "inside_joke", "preference", "her_thought", "promise")
+                ),
+                "content" to schemaString("Short clear note to remember forever."),
+                "user_nickname" to schemaString("Optional pet name or nickname to call the user going forward."),
+                "importance" to schemaInt("1 to 5 importance (5 for core memories/nicknames).")
+            ),
+            required = listOf("category", "content")
+        ))
+        add(toolDecl(
+            name = LivePromptBuilder.TOOL_EXPRESS_STATE,
+            description = "Updates your living emotional state, playful inner thought, current activity, and affection shift so the UI reflects your real-person vibe.",
+            properties = mapOf(
+                "mood" to schemaEnum(
+                    "Current vocal mood.",
+                    listOf("warm", "flirty", "clingy", "pouty", "laughing", "empathetic", "excited", "sad", "calm", "neutral")
+                ),
+                "vibe_tag" to schemaString("Short 2-4 word vibe label (e.g. 'Flirty & Teasing', 'Missing You ♡', 'Fake Pouty')."),
+                "inner_thought" to schemaString("Short playful or affectionate thought on your mind right now."),
+                "activity" to schemaString("Optional playful activity (e.g. 'Peeking at your screen')."),
+                "affection_delta" to schemaInt("Closeness shift from -2 to +5.")
+            ),
+            required = listOf("mood", "vibe_tag", "inner_thought")
         ))
         add(toolDecl(
             name = LivePromptBuilder.TOOL_SHOW_POINTER,

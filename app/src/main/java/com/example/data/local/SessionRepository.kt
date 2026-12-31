@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import com.example.data.model.ChatMessage
+import com.example.data.model.CompanionMemory
+import com.example.data.model.CompanionMemoryCategory
 import com.example.data.model.MessageRole
 import com.example.data.model.SessionSummary
 import kotlinx.coroutines.flow.Flow
@@ -82,4 +84,66 @@ class SessionRepository(private val dao: SessionDao) {
 
     suspend fun clearAllSessions() =
         dao.clearAllSessions()
+
+    fun observeMemories(): Flow<List<CompanionMemory>> =
+        dao.observeCompanionMemories().map { list ->
+            list.map { row ->
+                CompanionMemory(
+                    id = row.id,
+                    category = runCatching { CompanionMemoryCategory.valueOf(row.category) }
+                        .getOrDefault(CompanionMemoryCategory.USER_FACT),
+                    content = row.content,
+                    importance = row.importance,
+                    createdAtMs = row.createdAtMs,
+                    lastRecalledAtMs = row.lastRecalledAtMs
+                )
+            }
+        }
+
+    suspend fun getTopMemories(limit: Int = 14): List<CompanionMemory> =
+        dao.getTopCompanionMemories(limit).map { row ->
+            CompanionMemory(
+                id = row.id,
+                category = runCatching { CompanionMemoryCategory.valueOf(row.category) }
+                    .getOrDefault(CompanionMemoryCategory.USER_FACT),
+                content = row.content,
+                importance = row.importance,
+                createdAtMs = row.createdAtMs,
+                lastRecalledAtMs = row.lastRecalledAtMs
+            )
+        }
+
+    suspend fun saveCompanionMemory(
+        category: CompanionMemoryCategory,
+        content: String,
+        importance: Int = 3
+    ): Long? {
+        val clean = content.trim().take(220)
+        if (clean.isEmpty()) return null
+        val existing = dao.getTopCompanionMemories(40)
+        val duplicate = existing.firstOrNull {
+            it.content.equals(clean, ignoreCase = true) ||
+                (clean.length > 16 && it.content.contains(clean, ignoreCase = true))
+        }
+        if (duplicate != null) {
+            dao.touchCompanionMemory(duplicate.id, System.currentTimeMillis())
+            return duplicate.id
+        }
+        val now = System.currentTimeMillis()
+        return dao.insertCompanionMemory(
+            CompanionMemoryEntity(
+                category = category.name,
+                content = clean,
+                importance = importance.coerceIn(1, 5),
+                createdAtMs = now,
+                lastRecalledAtMs = now
+            )
+        )
+    }
+
+    suspend fun deleteCompanionMemory(memoryId: Long) =
+        dao.deleteCompanionMemoryById(memoryId)
+
+    suspend fun clearAllCompanionMemories() =
+        dao.clearAllCompanionMemories()
 }

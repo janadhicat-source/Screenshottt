@@ -110,6 +110,9 @@ fun SettingsGuideScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSwitchPersona: (CompanionPersona, String?) -> Unit,
     onSetExpressiveVoice: (Boolean) -> Unit,
+    onToggleClingyFlirty: (Boolean) -> Unit,
+    onToggleProactiveReachOut: (Boolean) -> Unit,
+    onSetProactiveIntervalSec: (Int) -> Unit,
     onSetLanguage: (SpokenLanguage) -> Unit,
     onSetLive1Voice: (LiveVoiceOption) -> Unit,
     onSaveGeminiApiKey: (String) -> Unit,
@@ -200,6 +203,40 @@ fun SettingsGuideScreen(
                         checked = settings.expressiveVoiceEnabled,
                         onCheckedChange = onSetExpressiveVoice
                     )
+                    SwitchSettingRow(
+                        title = "Clingy & Flirty Real-Person Mode",
+                        subtitle = "Teasing banter, playful pout when ignored, curious personal questions & inside jokes",
+                        checked = settings.clingyFlirtyEnabled,
+                        onCheckedChange = onToggleClingyFlirty,
+                        switchTestTag = "settings_clingy_flirty_switch"
+                    )
+                    SwitchSettingRow(
+                        title = "Proactive Spontaneous Check-Ins",
+                        subtitle = "She starts conversations, shares random thoughts & playfully peeks when things go quiet",
+                        checked = settings.proactiveReachOutEnabled,
+                        onCheckedChange = onToggleProactiveReachOut,
+                        switchTestTag = "settings_proactive_switch"
+                    )
+                    AnimatedVisibility(visible = settings.proactiveReachOutEnabled) {
+                        Column(modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+                            Text(
+                                text = "Check-In Patience (when quiet)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(20, 30, 45, 60).forEach { sec ->
+                                    FilterChip(
+                                        selected = settings.proactiveIntervalSec == sec,
+                                        onClick = { onSetProactiveIntervalSec(sec) },
+                                        label = { Text("${sec}s", style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.testTag("proactive_interval_${sec}s")
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Voice Personality",

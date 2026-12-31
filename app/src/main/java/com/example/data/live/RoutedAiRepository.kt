@@ -36,7 +36,8 @@ class RoutedAiRepository(
         customPersonaPrompt: String,
         language: SpokenLanguage,
         voiceOption: LiveVoiceOption,
-        apiKeyOverride: String
+        apiKeyOverride: String,
+        companionContextPrompt: String
     ): Result<String> {
         val target: AiRepository = if (model.requiresDirectApiKey) {
             directLiveRepo
@@ -56,7 +57,8 @@ class RoutedAiRepository(
             customPersonaPrompt = customPersonaPrompt,
             language = language,
             voiceOption = voiceOption,
-            apiKeyOverride = apiKeyOverride
+            apiKeyOverride = apiKeyOverride,
+            companionContextPrompt = companionContextPrompt
         )
     }
 

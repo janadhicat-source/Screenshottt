@@ -69,6 +69,7 @@ class OverlayBubbleService : Service() {
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleRing: GradientDrawable? = null
     private var bubbleDot: View? = null
+    private var bubbleGlyph: TextView? = null
 
     private var sheetView: LinearLayout? = null
     private var sheetParams: WindowManager.LayoutParams? = null
@@ -229,6 +230,7 @@ class OverlayBubbleService : Service() {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
+        bubbleGlyph = glyph
         container.addView(
             glyph,
             FrameLayout.LayoutParams(
@@ -720,9 +722,14 @@ class OverlayBubbleService : Service() {
                     spotlightEnabled = prefs.spotlightOverlayEnabled
                 )
 
+                val isAffectionateMood = snap.currentMood == EmotionMood.FLIRTY ||
+                    snap.currentMood == EmotionMood.CLINGY ||
+                    snap.currentMood == EmotionMood.POUTY
+
                 val ringColor = when {
                     isActionGuiding -> Color.parseColor("#A78BFA")
                     snap.isAutoReading -> Color.parseColor("#A78BFA")
+                    isAffectionateMood -> Color.parseColor("#FB7185")
                     snap.isSpeaking -> Color.parseColor("#818CF8")
                     snap.frameTelemetry.captureStatus == CaptureStatus.PRIVACY_SHIELD ->
                         Color.parseColor("#FBBF24")
@@ -735,7 +742,7 @@ class OverlayBubbleService : Service() {
 
                 val dotColor = when {
                     isActionGuiding -> Color.parseColor("#22D3EE")
-                    snap.isAutoReading -> Color.parseColor("#F43F5E")
+                    snap.isAutoReading || isAffectionateMood -> Color.parseColor("#F43F5E")
                     snap.isSpeaking -> Color.parseColor("#818CF8")
                     snap.frameTelemetry.captureStatus == CaptureStatus.PRIVACY_SHIELD ->
                         Color.parseColor("#FBBF24")
@@ -745,17 +752,24 @@ class OverlayBubbleService : Service() {
                 }
                 (bubbleDot?.background as? GradientDrawable)?.setColor(dotColor)
 
+                bubbleGlyph?.text = if (isAffectionateMood || (prefs.clingyFlirtyEnabled && snap.isSpeaking)) {
+                    "♡"
+                } else {
+                    "SP"
+                }
+
                 if (isSheetExpanded) {
                     val moodTag = if (snap.currentMood != EmotionMood.NEUTRAL) " · ${snap.currentMood.label}" else ""
                     sheetStatusText?.text = when {
                         isActionGuiding -> "Action Step #${snap.actionGuide.stepCount.coerceAtLeast(1)} · ${snap.actionGuide.secondsUntilNextCheck}s check"
                         snap.isAutoReading -> "Reading page #${snap.autoReadPageIndex} · tap Stop"
-                        else -> "${snap.activePersona.shortLabel}$moodTag · ${prefs.captureMode.shortLabel}"
+                        else -> "${snap.companionVibe.companionName}$moodTag · ♡${snap.companionVibe.affectionLevel}%"
                     }
                     sheetModeNotice?.text = when {
                         isActionGuiding -> "Goal: ${snap.actionGuide.goal}"
                         snap.isAutoReading && snap.autoReadStatus.isNotBlank() -> snap.autoReadStatus
                         !snap.statusNotice.isNullOrBlank() -> snap.statusNotice
+                        snap.companionVibe.innerThought.isNotBlank() -> "💭 ${snap.companionVibe.innerThought}"
                         snap.accessibilityConnected -> "Battery-smart snapshot · Bubble auto-hides before snap"
                         else -> "Screen Control OFF — tap Enable Control to snap & scroll"
                     }
@@ -763,6 +777,7 @@ class OverlayBubbleService : Service() {
                         Color.parseColor(
                             when {
                                 isActionGuiding || snap.isAutoReading -> "#22D3EE"
+                                isAffectionateMood -> "#FB7185"
                                 snap.accessibilityConnected -> "#34D399"
                                 else -> "#FBBF24"
                             }
@@ -805,10 +820,11 @@ class OverlayBubbleService : Service() {
         sheetStatusText?.text = if (snap.isAutoReading) {
             "Reading page #${snap.autoReadPageIndex} · tap Stop"
         } else {
-            "${snap.activePersona.shortLabel}$moodTag · ${prefs.captureMode.shortLabel}"
+            "${snap.companionVibe.companionName}$moodTag · ♡${snap.companionVibe.affectionLevel}%"
         }
         sheetModeNotice?.text = when {
             !snap.statusNotice.isNullOrBlank() -> snap.statusNotice
+            snap.companionVibe.innerThought.isNotBlank() -> "💭 ${snap.companionVibe.innerThought}"
             snap.accessibilityConnected -> "Battery-smart snapshot · Bubble auto-hides before snap"
             else -> "Screen Control OFF — tap Enable Control to snap & scroll"
         }

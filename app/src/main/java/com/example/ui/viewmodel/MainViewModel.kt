@@ -9,6 +9,8 @@ import com.example.data.local.SessionRepository
 import com.example.data.model.AppSettings
 import com.example.data.model.CaptureMode
 import com.example.data.model.ChatMessage
+import com.example.data.model.CompanionMemory
+import com.example.data.model.CompanionMemoryCategory
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveSessionSnapshot
@@ -73,6 +75,13 @@ class MainViewModel(
             initialValue = emptyList()
         )
 
+    val memories: StateFlow<List<CompanionMemory>> = sessionRepository.observeMemories()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
     fun sendPrompt(text: String) = sessionManager.sendPrompt(text)
     fun startAutoRead() = sessionManager.startAutoRead()
     fun stopAutoRead() = sessionManager.stopAutoRead()
@@ -113,6 +122,17 @@ class MainViewModel(
     fun toggleMagicPointerPreview() = sessionManager.toggleMagicPointerPreview()
     fun setActionCheckIntervalSec(seconds: Int) = sessionManager.setActionCheckIntervalSec(seconds)
     fun setActionNudgeIntervalSec(seconds: Int) = sessionManager.setActionNudgeIntervalSec(seconds)
+
+    fun pokeCompanion() = sessionManager.pokeCompanion()
+    fun setCompanionName(name: String) = sessionManager.setCompanionName(name)
+    fun setUserNickname(nickname: String) = sessionManager.setUserNickname(nickname)
+    fun setClingyFlirtyEnabled(enabled: Boolean) = sessionManager.setClingyFlirtyEnabled(enabled)
+    fun setProactiveReachOutEnabled(enabled: Boolean) = sessionManager.setProactiveReachOutEnabled(enabled)
+    fun setProactiveIntervalSec(seconds: Int) = sessionManager.setProactiveIntervalSec(seconds)
+    fun addManualMemory(category: CompanionMemoryCategory, content: String) =
+        sessionManager.addManualMemory(category, content)
+    fun deleteMemory(memoryId: Long) = sessionManager.deleteMemory(memoryId)
+    fun clearAllMemories() = sessionManager.clearAllMemories()
 
     fun setFallbackModel(model: LiveModelOption) {
         viewModelScope.launch { preferencesManager.setFallbackModel(model) }

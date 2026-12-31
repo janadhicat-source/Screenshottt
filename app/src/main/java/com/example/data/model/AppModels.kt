@@ -120,6 +120,9 @@ enum class EmotionMood(
 ) {
     NEUTRAL("Neutral", 1.0f, 1.0f),
     WARM("Warm", 1.04f, 0.98f),
+    FLIRTY("Flirty", 1.06f, 0.94f),
+    CLINGY("Clingy ♡", 1.03f, 0.95f),
+    POUTY("Pouty", 0.98f, 0.93f),
     LAUGHING("Laughing", 1.12f, 1.08f),
     EMPATHETIC("Empathetic", 0.92f, 0.88f),
     EXCITED("Excited", 1.10f, 1.10f),
@@ -129,7 +132,10 @@ enum class EmotionMood(
     companion object {
         fun fromTag(raw: String?): EmotionMood = when (raw?.trim()?.lowercase()) {
             "warm", "friendly", "affectionate" -> WARM
-            "laughing", "laugh", "funny", "playful" -> LAUGHING
+            "flirty", "teasing", "cheeky", "romantic", "smirk" -> FLIRTY
+            "clingy", "miss_you", "attached", "needy", "sweet" -> CLINGY
+            "pouty", "jealous", "sulky", "dramatic" -> POUTY
+            "laughing", "laugh", "funny", "playful", "goofy" -> LAUGHING
             "empathetic", "comforting", "supportive" -> EMPATHETIC
             "excited", "hyped", "happy", "joyful" -> EXCITED
             "sad", "tender", "sorrowful" -> SAD
@@ -271,7 +277,53 @@ data class AppSettings(
     val actionCheckIntervalSec: Int = 5,
     val actionNudgeIntervalSec: Int = 10,
     val spotlightOverlayEnabled: Boolean = true,
-    val visualGridEnabled: Boolean = true
+    val visualGridEnabled: Boolean = true,
+    val companionName: String = "Maya",
+    val userNickname: String = "",
+    val clingyFlirtyEnabled: Boolean = true,
+    val proactiveReachOutEnabled: Boolean = true,
+    val proactiveIntervalSec: Int = 30
+)
+
+enum class CompanionMemoryCategory(val label: String, val badge: String) {
+    USER_FACT("About You", "FACT"),
+    NICKNAME("Pet Name", "NAME"),
+    INSIDE_JOKE("Inside Joke", "JOKE"),
+    PREFERENCE("Your Vibe", "VIBE"),
+    HER_THOUGHT("Her Thought", "MIND"),
+    PROMISE("Promise", "PLAN");
+
+    companion object {
+        fun fromTag(raw: String?): CompanionMemoryCategory = when (raw?.trim()?.lowercase()) {
+            "nickname", "pet_name", "name" -> NICKNAME
+            "inside_joke", "joke", "funny" -> INSIDE_JOKE
+            "preference", "like", "dislike", "vibe" -> PREFERENCE
+            "her_thought", "thought", "daydream" -> HER_THOUGHT
+            "promise", "plan" -> PROMISE
+            else -> USER_FACT
+        }
+    }
+}
+
+data class CompanionMemory(
+    val id: Long = 0L,
+    val category: CompanionMemoryCategory = CompanionMemoryCategory.USER_FACT,
+    val content: String,
+    val importance: Int = 3,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val lastRecalledAtMs: Long = System.currentTimeMillis()
+)
+
+data class CompanionVibeState(
+    val companionName: String = "Maya",
+    val userNickname: String = "",
+    val affectionLevel: Int = 64,
+    val vibeTag: String = "Clingy & Playful",
+    val innerThought: String = "Low-key waiting for you to pay attention to me ♡",
+    val currentActivity: String = "Hanging out beside you",
+    val proactiveCheckInsCount: Int = 0,
+    val ignoredNudgesStreak: Int = 0,
+    val lastInteractionAtMs: Long = System.currentTimeMillis()
 )
 
 data class ChatMessage(
@@ -321,5 +373,7 @@ data class LiveSessionSnapshot(
     val overlayActive: Boolean = false,
     val frameTelemetry: FrameTelemetry = FrameTelemetry(),
     val actionGuide: ActionGuideState = ActionGuideState(),
+    val companionVibe: CompanionVibeState = CompanionVibeState(),
+    val memoriesCount: Int = 0,
     val messages: List<ChatMessage> = emptyList()
 )

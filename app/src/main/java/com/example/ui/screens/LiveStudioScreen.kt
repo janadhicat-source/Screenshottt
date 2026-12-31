@@ -87,6 +87,8 @@ import com.example.data.model.AppSettings
 import com.example.data.model.CaptureMode
 import com.example.data.model.CaptureStatus
 import com.example.data.model.ChatMessage
+import com.example.data.model.CompanionMemory
+import com.example.data.model.CompanionMemoryCategory
 import com.example.data.model.CompanionPersona
 import com.example.data.model.EmotionMood
 import com.example.data.model.LiveModelOption
@@ -94,6 +96,8 @@ import com.example.data.model.LiveSessionSnapshot
 import com.example.data.model.MessageRole
 import com.example.data.model.SessionConnectionState
 import com.example.data.model.SpokenLanguage
+import com.example.ui.components.CompanionMemoryDialog
+import com.example.ui.components.CompanionSoulCard
 import com.example.ui.components.FirebaseNoticeBanner
 import com.example.ui.components.PulseWaveform
 import com.example.ui.components.StatusPill
@@ -108,16 +112,17 @@ import java.util.Date
 import java.util.Locale
 
 private val quickPrompts = listOf(
-    "Read this article like my bestie",
+    "Ask me something personal",
+    "Tease me & share a thought",
     "සිංහලෙන් කතා කරමුද?",
-    "Read all comments",
-    "Show me where to tap"
+    "Read all comments"
 )
 
 @Composable
 fun LiveStudioScreen(
     snapshot: LiveSessionSnapshot,
     settings: AppSettings,
+    memories: List<CompanionMemory>,
     hasOverlayPermission: Boolean,
     onRequestScreenShare: () -> Unit,
     onStopScreenShare: () -> Unit,
@@ -136,6 +141,13 @@ fun LiveStudioScreen(
     onSwitchModel: (LiveModelOption) -> Unit,
     onSwitchPersona: (CompanionPersona) -> Unit,
     onSwitchLanguage: (SpokenLanguage) -> Unit,
+    onPokeCompanion: () -> Unit,
+    onToggleClingyFlirty: (Boolean) -> Unit,
+    onToggleProactiveReachOut: (Boolean) -> Unit,
+    onSaveCompanionNames: (String, String) -> Unit,
+    onAddManualMemory: (CompanionMemoryCategory, String) -> Unit,
+    onDeleteMemory: (Long) -> Unit,
+    onClearAllMemories: () -> Unit,
     onNewSession: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onReplayVoice: (String) -> Unit,
@@ -143,6 +155,7 @@ fun LiveStudioScreen(
     modifier: Modifier = Modifier
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
+    var showMemoryDialog by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val isCapturing = snapshot.frameTelemetry.captureStatus == CaptureStatus.CAPTURING
@@ -688,6 +701,23 @@ fun LiveStudioScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            if (snapshot.activePersona == CompanionPersona.BEST_FRIEND ||
+                snapshot.activePersona == CompanionPersona.CUSTOM
+            ) {
+                CompanionSoulCard(
+                    vibe = snapshot.companionVibe,
+                    settings = settings,
+                    currentMood = snapshot.currentMood,
+                    memoriesCount = snapshot.memoriesCount,
+                    isLiveBusy = snapshot.isSpeaking || snapshot.isGenerating,
+                    onPokeCompanion = onPokeCompanion,
+                    onToggleClingyFlirty = onToggleClingyFlirty,
+                    onToggleProactive = onToggleProactiveReachOut,
+                    onOpenMemories = { showMemoryDialog = true }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             if (snapshot.isPlaceholderBackend) {
                 FirebaseNoticeBanner()
             }
@@ -807,6 +837,11 @@ fun LiveStudioScreen(
                     items(snapshot.messages, key = { it.id }) { msg ->
                         TranscriptBubble(
                             message = msg,
+                            companionLabel = if (snapshot.activePersona == CompanionPersona.BEST_FRIEND) {
+                                "${settings.companionName} · ${msg.modelId}"
+                            } else {
+                                msg.modelId
+                            },
                             onReplayVoice = onReplayVoice
                         )
                     }
@@ -819,6 +854,11 @@ fun LiveStudioScreen(
                                     modelId = snapshot.activeModel.id,
                                     isPlaceholder = snapshot.isPlaceholderBackend
                                 ),
+                                companionLabel = if (snapshot.activePersona == CompanionPersona.BEST_FRIEND) {
+                                    "${settings.companionName} · ${snapshot.activeModel.id}"
+                                } else {
+                                    snapshot.activeModel.id
+                                },
                                 onReplayVoice = {}
                             )
                         }
@@ -893,6 +933,22 @@ fun LiveStudioScreen(
                 }
             }
         }
+    }
+
+    if (showMemoryDialog) {
+        CompanionMemoryDialog(
+            companionName = settings.companionName,
+            userNickname = settings.userNickname,
+            affectionLevel = snapshot.companionVibe.affectionLevel,
+            memories = memories,
+            onDismiss = { showMemoryDialog = false },
+            onSaveNames = { newCompName, newUserNick ->
+                onSaveCompanionNames(newCompName, newUserNick)
+            },
+            onAddMemory = onAddManualMemory,
+            onDeleteMemory = onDeleteMemory,
+            onClearAll = onClearAllMemories
+        )
     }
 }
 
@@ -1022,7 +1078,8 @@ private fun EmptyStudioHeroCard(
 fun TranscriptBubble(
     message: ChatMessage,
     onReplayVoice: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    companionLabel: String = message.modelId
 ) {
     val isUser = message.role == MessageRole.USER
     val timeText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestampMs))
@@ -1056,7 +1113,7 @@ fun TranscriptBubble(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (isUser) "You" else message.modelId,
+                        text = if (isUser) "You" else companionLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
                     )

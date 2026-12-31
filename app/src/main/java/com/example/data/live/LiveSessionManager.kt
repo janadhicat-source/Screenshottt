@@ -9,7 +9,10 @@ import com.example.data.model.AppSettings
 import com.example.data.model.CaptureMode
 import com.example.data.model.CaptureStatus
 import com.example.data.model.ChatMessage
+import com.example.data.model.CompanionMemory
+import com.example.data.model.CompanionMemoryCategory
 import com.example.data.model.CompanionPersona
+import com.example.data.model.CompanionVibeState
 import com.example.data.model.EmotionMood
 import com.example.data.model.FrameTelemetry
 import com.example.data.model.LiveModelOption
@@ -69,6 +72,7 @@ class LiveSessionManager(
     private var autoReadJob: Job? = null
     private var actionGuideJob: Job? = null
     private var previewPointerJob: Job? = null
+    private var companionLifeJob: Job? = null
     private var pendingTurnComplete: CompletableDeferred<String>? = null
     private val recentFrameTimestamps = ArrayDeque<Long>()
 
@@ -80,6 +84,15 @@ class LiveSessionManager(
 
     @Volatile
     private var lastActionCheckedFrame: CapturedFrame? = null
+
+    @Volatile
+    private var lastUserActivityAtMs: Long = System.currentTimeMillis()
+
+    @Volatile
+    private var lastProactiveCheckInAtMs: Long = 0L
+
+    @Volatile
+    private var cachedMemories: List<CompanionMemory> = emptyList()
 
     private val assistantDraftBuffer = StringBuilder()
     private val userTranscriptBuffer = StringBuilder()
@@ -111,9 +124,30 @@ class LiveSessionManager(
                             isActionModeEnabled = updated.actionModeEnabled,
                             checkIntervalSec = updated.actionCheckIntervalSec,
                             nudgeIntervalSec = updated.actionNudgeIntervalSec
+                        ),
+                        companionVibe = current.companionVibe.copy(
+                            companionName = updated.companionName,
+                            userNickname = updated.userNickname
                         )
                     )
                 }
+            }
+        }
+
+        scope.launch {
+            preferencesManager.affectionLevelFlow.collect { level ->
+                _snapshot.update { current ->
+                    current.copy(
+                        companionVibe = current.companionVibe.copy(affectionLevel = level)
+                    )
+                }
+            }
+        }
+
+        scope.launch {
+            sessionRepository.observeMemories().collect { memories ->
+                cachedMemories = memories
+                _snapshot.update { it.copy(memoriesCount = memories.size) }
             }
         }
 
@@ -148,6 +182,7 @@ class LiveSessionManager(
             }
 
             is LiveServerEvent.InputTranscript -> {
+                markUserEngaged()
                 userTranscriptBuffer.append(event.text)
                 val currentHeard = userTranscriptBuffer.toString().trim()
                 if (isStopTaskCommand(currentHeard)) {
@@ -304,6 +339,84 @@ class LiveSessionManager(
                         id = call.id,
                         name = call.name,
                         result = mapOf("status" to "ok", "mood" to mood.label)
+                    )
+                }
+
+                LivePromptBuilder.TOOL_SAVE_MEMORY -> {
+                    val category = CompanionMemoryCategory.fromTag(call.args["category"])
+                    val content = call.args["content"]?.trim().orEmpty()
+                    val importance = call.args["importance"]?.toIntOrNull()?.coerceIn(1, 5) ?: 4
+                    val nickname = call.args["user_nickname"]?.trim().orEmpty()
+
+                    if (nickname.isNotBlank()) {
+                        preferencesManager.setUserNickname(nickname)
+                    }
+                    val savedId = if (content.isNotBlank()) {
+                        sessionRepository.saveCompanionMemory(category, content, importance)
+                    } else null
+                    val updatedAffection = preferencesManager.adjustAffection(2)
+                    val notice = when {
+                        nickname.isNotBlank() && content.isNotBlank() ->
+                            "♡ Remembered ($nickname): $content"
+                        content.isNotBlank() ->
+                            "♡ Remembered: $content"
+                        nickname.isNotBlank() ->
+                            "♡ New pet name: $nickname"
+                        else -> null
+                    }
+                    if (notice != null) {
+                        _snapshot.update {
+                            it.copy(
+                                companionVibe = it.companionVibe.copy(
+                                    affectionLevel = updatedAffection,
+                                    userNickname = nickname.ifBlank { it.companionVibe.userNickname }
+                                ),
+                                statusNotice = notice
+                            )
+                        }
+                    }
+                    responses += LiveToolResult(
+                        id = call.id,
+                        name = call.name,
+                        result = mapOf(
+                            "status" to if (savedId != null || nickname.isNotBlank()) "saved" else "ignored",
+                            "affection_level" to updatedAffection.toString()
+                        )
+                    )
+                }
+
+                LivePromptBuilder.TOOL_EXPRESS_STATE -> {
+                    val mood = EmotionMood.fromTag(call.args["mood"])
+                    val vibeTag = call.args["vibe_tag"]?.trim().orEmpty()
+                    val innerThought = call.args["inner_thought"]?.trim().orEmpty()
+                    val activity = call.args["activity"]?.trim().orEmpty()
+                    val delta = (call.args["affection_delta"]?.toIntOrNull() ?: 1).coerceIn(-3, 5)
+
+                    voiceEngine.setMood(mood)
+                    val updatedAffection = if (delta != 0) {
+                        preferencesManager.adjustAffection(delta)
+                    } else {
+                        _snapshot.value.companionVibe.affectionLevel
+                    }
+                    _snapshot.update { snap ->
+                        snap.copy(
+                            currentMood = mood,
+                            companionVibe = snap.companionVibe.copy(
+                                affectionLevel = updatedAffection,
+                                vibeTag = vibeTag.ifBlank { mood.label },
+                                innerThought = innerThought.ifBlank { snap.companionVibe.innerThought },
+                                currentActivity = activity.ifBlank { snap.companionVibe.currentActivity }
+                            )
+                        )
+                    }
+                    responses += LiveToolResult(
+                        id = call.id,
+                        name = call.name,
+                        result = mapOf(
+                            "status" to "updated",
+                            "affection_level" to updatedAffection.toString(),
+                            "mood" to mood.label
+                        )
                     )
                 }
 
@@ -680,6 +793,15 @@ class LiveSessionManager(
         val prefs = preferencesManager.settingsFlow.first()
         val targetModel = if (useFallback) prefs.fallbackModel else prefs.primaryModel
         val tokenToResume = current.resumeToken.ifBlank { null }
+        val memories = sessionRepository.getTopMemories(12)
+        val affection = preferencesManager.affectionLevelFlow.first()
+        val companionContext = LivePromptBuilder.buildCompanionContextPrompt(
+            companionName = prefs.companionName,
+            userNickname = prefs.userNickname,
+            affectionLevel = affection,
+            clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
+            memories = memories
+        )
 
         _snapshot.update {
             it.copy(
@@ -704,7 +826,8 @@ class LiveSessionManager(
             customPersonaPrompt = prefs.customPersonaPrompt,
             language = prefs.spokenLanguage,
             voiceOption = prefs.live1Voice,
-            apiKeyOverride = prefs.geminiApiKey
+            apiKeyOverride = prefs.geminiApiKey,
+            companionContextPrompt = companionContext
         )
         val resumeToken = result.getOrElse { err ->
             val errMsg = err.message.orEmpty()
@@ -755,6 +878,7 @@ class LiveSessionManager(
                 }
             )
         }
+        startCompanionLifeLoop()
         return sessionId
     }
 
@@ -782,6 +906,8 @@ class LiveSessionManager(
     fun sendPrompt(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
+
+        markUserEngaged()
 
         // 0. Explicit Stop Task interception
         if (isStopTaskCommand(prompt)) {
@@ -1005,7 +1131,13 @@ class LiveSessionManager(
                         append(recentContextHint)
                     }
                     val activePersona = _snapshot.value.activePersona
-                    val personaCue = LivePromptBuilder.buildPersonaTurnReminder(activePersona)
+                    val prefsNow = _settings.value
+                    val personaCue = LivePromptBuilder.buildPersonaTurnReminder(
+                        persona = activePersona,
+                        clingyFlirtyEnabled = prefsNow.clingyFlirtyEnabled,
+                        companionName = prefsNow.companionName,
+                        userNickname = prefsNow.userNickname
+                    )
                     if (personaCue.isNotEmpty()) {
                         append(personaCue)
                     }
@@ -1158,7 +1290,10 @@ class LiveSessionManager(
 
                     val personaFlavor = LivePromptBuilder.buildPersonaTurnReminder(
                         persona = prefs.companionPersona,
-                        isReadingContent = true
+                        isReadingContent = true,
+                        clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
+                        companionName = prefs.companionName,
+                        userNickname = prefs.userNickname
                     )
 
                     val prompt = if (page == 1) {
@@ -1435,7 +1570,10 @@ class LiveSessionManager(
                     }
                     val personaCue = LivePromptBuilder.buildPersonaTurnReminder(
                         persona = prefs.companionPersona,
-                        isActionStep = true
+                        isActionStep = true,
+                        clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
+                        companionName = prefs.companionName,
+                        userNickname = prefs.userNickname
                     )
                     val anchorsText = kickoffFrame?.uiAnchors
                         ?.takeIf { it.isNotEmpty() }
@@ -1541,7 +1679,10 @@ class LiveSessionManager(
                                     .orEmpty()
                                 val personaCue = LivePromptBuilder.buildPersonaTurnReminder(
                                     persona = currentPrefs.companionPersona,
-                                    isActionStep = true
+                                    isActionStep = true,
+                                    clingyFlirtyEnabled = currentPrefs.clingyFlirtyEnabled,
+                                    companionName = currentPrefs.companionName,
+                                    userNickname = currentPrefs.userNickname
                                 )
                                 val updatePrompt = "[ACTION GUIDE - 5s SCREEN UPDATED] ${personaCue}Goal: \"$cleanGoal\". " +
                                     "Previous step: \"$activeStep\". The user's screen just changed! $updateAnchors" +
@@ -1586,7 +1727,10 @@ class LiveSessionManager(
                             .orEmpty()
                         val personaCue = LivePromptBuilder.buildPersonaTurnReminder(
                             persona = currentPrefs.companionPersona,
-                            isActionStep = true
+                            isActionStep = true,
+                            clingyFlirtyEnabled = currentPrefs.clingyFlirtyEnabled,
+                            companionName = currentPrefs.companionName,
+                            userNickname = currentPrefs.userNickname
                         )
                         val nudgePrompt = "[ACTION GUIDE - 10s VOICE REMINDER #$nextNudgeNum] ${personaCue}Goal: \"$cleanGoal\". " +
                             "The screen still looks the same since your last guidance (\"$activeStep\"). $nudgeAnchors" +
@@ -1916,6 +2060,8 @@ class LiveSessionManager(
         val mood = when {
             listOf("sad", "cry", "depressed", "lonely", "heartbroken", "hurt", "stressed", "anxious", "rough day", "bad day", "miss ", "දුක", "පව්", "අනේ", "අඬ", "බය", "පාළු").any { it in lower } ->
                 EmotionMood.EMPATHETIC
+            listOf("cute", "pretty", "love you", "miss you", "flirt", "babe", "baby", "handsome", "crush", "kiss", "hug", "ආදරෙයි", "ලස්සන", "හුරතල්").any { it in lower } ->
+                EmotionMood.FLIRTY
             listOf("haha", "lol", "lmao", "funny", "joke", "laugh", "hilarious", "😂", "🤣", "හහ්", "හිහි", "හාහා", "විහිළු").any { it in lower } ->
                 EmotionMood.LAUGHING
             listOf("yay", "awesome", "amazing", "excited", "won", "celebrate", "lets go", "let's go", "🎉", "ෂා", "මාරයි", "සුපිරි", "සතුටු").any { it in lower } ->
@@ -1931,6 +2077,12 @@ class LiveSessionManager(
     private fun inferMoodFromAssistantText(draft: String) {
         val lower = draft.lowercase()
         val mood = when {
+            listOf("leave me on read", "ignoring me", "hmph", "pout", "rude", "ඊරිසිය", "නරකයි", "තරහයි").any { it in lower } ->
+                EmotionMood.POUTY
+            listOf("miss you", "don't go", "stay with me", "පාළුයි", "දාලා යන්න එපා").any { it in lower } ->
+                EmotionMood.CLINGY
+            listOf("cute", "cheeky", "flirt", "blush", "හුරතල්", "ලස්සන").any { it in lower } ->
+                EmotionMood.FLIRTY
             listOf("haha", "hehe", "😂", "that's hilarious", "cracking me up", "හහ්", "හිහි", "හාහා").any { it in lower } ->
                 EmotionMood.LAUGHING
             listOf("i'm so sorry", "here for you", "hug", "heavy", "tough", "අනේ පව්", "ගණන් ගන්න එපා", "මම ඉන්නවනේ").any { it in lower } ->
@@ -2141,6 +2293,8 @@ class LiveSessionManager(
 
     fun startNewSession() {
         val previousId = _snapshot.value.activeSessionId
+        companionLifeJob?.cancel()
+        companionLifeJob = null
         stopMic()
         interruptCurrentTurn(recordInterruption = false)
         messageObserverJob?.cancel()
@@ -2171,6 +2325,8 @@ class LiveSessionManager(
         reconnectJob?.cancel()
         actionGuideJob?.cancel()
         previewPointerJob?.cancel()
+        companionLifeJob?.cancel()
+        companionLifeJob = null
         stopMic()
         interruptCurrentTurn(recordInterruption = false)
         messageObserverJob?.cancel()
@@ -2321,6 +2477,234 @@ class LiveSessionManager(
 
     fun dismissNotice() {
         _snapshot.update { it.copy(statusNotice = null) }
+    }
+
+    // --- Living Companion Pipeline: Proactive Check-Ins, Screen Peeking & Memory ---
+
+    private fun markUserEngaged() {
+        val now = System.currentTimeMillis()
+        lastUserActivityAtMs = now
+        val wasIgnored = _snapshot.value.companionVibe.ignoredNudgesStreak > 0
+        _snapshot.update { snap ->
+            snap.copy(
+                companionVibe = snap.companionVibe.copy(
+                    ignoredNudgesStreak = 0,
+                    lastInteractionAtMs = now,
+                    vibeTag = if (wasIgnored) "Happy You're Back ♡" else snap.companionVibe.vibeTag
+                )
+            )
+        }
+        scope.launch {
+            preferencesManager.recordInteraction(now)
+            preferencesManager.adjustAffection(1)
+        }
+    }
+
+    private fun startCompanionLifeLoop() {
+        companionLifeJob?.cancel()
+        lastProactiveCheckInAtMs = System.currentTimeMillis()
+        companionLifeJob = scope.launch {
+            while (true) {
+                delay(3000L)
+                val snap = _snapshot.value
+                val prefs = _settings.value
+                if (!aiRepository.isConnected || snap.connectionState != SessionConnectionState.CONNECTED) {
+                    continue
+                }
+                if (!prefs.proactiveReachOutEnabled || prefs.isMuted) continue
+                if (prefs.companionPersona != CompanionPersona.BEST_FRIEND &&
+                    prefs.companionPersona != CompanionPersona.CUSTOM
+                ) {
+                    continue
+                }
+                if (snap.isGenerating || snap.isSpeaking || snap.isAutoReading ||
+                    snap.actionGuide.status == ActionTaskStatus.GUIDING
+                ) {
+                    continue
+                }
+                if (snap.companionVibe.ignoredNudgesStreak >= 3) {
+                    continue
+                }
+
+                val now = System.currentTimeMillis()
+                val intervalMs = prefs.proactiveIntervalSec * 1000L
+                val idleSinceUser = now - lastUserActivityAtMs
+                val idleSinceLastProactive = now - lastProactiveCheckInAtMs
+
+                if (idleSinceUser >= intervalMs && idleSinceLastProactive >= intervalMs) {
+                    triggerProactiveCompanionTurn(isManualPoke = false)
+                }
+            }
+        }
+    }
+
+    fun pokeCompanion() {
+        scope.launch {
+            markUserEngaged()
+            triggerProactiveCompanionTurn(isManualPoke = true)
+        }
+    }
+
+    private suspend fun triggerProactiveCompanionTurn(isManualPoke: Boolean) {
+        val prefs = _settings.value
+        val snapBefore = _snapshot.value
+        if (snapBefore.isAutoReading || snapBefore.actionGuide.status == ActionTaskStatus.GUIDING) return
+        if (snapBefore.isGenerating) {
+            if (!isManualPoke) return
+            interruptCurrentTurn(recordInterruption = false)
+        }
+
+        val sessionId = runCatching {
+            ensureConnected(useFallback = _snapshot.value.isUsingFallback)
+        }.getOrNull() ?: return
+
+        lastProactiveCheckInAtMs = System.currentTimeMillis()
+        val nextCount = _snapshot.value.companionVibe.proactiveCheckInsCount + 1
+        val nextStreak = if (isManualPoke) 0 else _snapshot.value.companionVibe.ignoredNudgesStreak + 1
+
+        // Discreetly peek at current screen if user gave permission & Privacy Shield is OFF
+        val peekedFrame: CapturedFrame? = if (!prefs.privacyShieldActive &&
+            (ScreenPulseAccessibilityService.instance != null || ScreenControlBridge.latestMediaProjectionFrame != null)
+        ) {
+            (captureBestSingleFrame(prefs) as? CaptureOutcome.Success)?.frame
+        } else {
+            null
+        }
+        if (peekedFrame != null) {
+            recordFrameTelemetryOnly(peekedFrame, sessionId)
+        }
+
+        val anchorsText = peekedFrame?.uiAnchors
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { com.example.service.ScreenGridAnnotator.formatAnchorsForPrompt(it) }
+            .orEmpty()
+
+        val proactivePrompt = LivePromptBuilder.buildProactiveTurnPrompt(
+            triggerIndex = nextCount,
+            companionName = prefs.companionName,
+            userNickname = prefs.userNickname,
+            ignoredStreak = nextStreak,
+            clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
+            hasScreenshot = peekedFrame != null,
+            anchorsSummary = anchorsText,
+            memories = cachedMemories,
+            isManualPoke = isManualPoke
+        )
+
+        val defaultMood = when {
+            nextStreak >= 2 && prefs.clingyFlirtyEnabled -> EmotionMood.POUTY
+            peekedFrame != null -> EmotionMood.FLIRTY
+            prefs.clingyFlirtyEnabled -> EmotionMood.CLINGY
+            else -> EmotionMood.WARM
+        }
+        voiceEngine.setMood(defaultMood)
+
+        _snapshot.update { s ->
+            s.copy(
+                isGenerating = true,
+                streamingDraft = "",
+                currentMood = defaultMood,
+                companionVibe = s.companionVibe.copy(
+                    proactiveCheckInsCount = nextCount,
+                    ignoredNudgesStreak = nextStreak,
+                    vibeTag = when {
+                        isManualPoke -> "Giggling & Teasing"
+                        nextStreak >= 2 -> "Pouty (Notice Me)"
+                        peekedFrame != null -> "Nosy & Flirty"
+                        else -> "Missing You ♡"
+                    },
+                    currentActivity = if (peekedFrame != null) {
+                        "Peeking over your shoulder…"
+                    } else {
+                        "Reaching out to you"
+                    }
+                ),
+                statusNotice = if (isManualPoke) {
+                    "${prefs.companionName} perked up!"
+                } else {
+                    "${prefs.companionName} reached out…"
+                }
+            )
+        }
+
+        if (peekedFrame != null) {
+            aiRepository.sendSnapshotAndTextTurn(peekedFrame.jpegBytes, proactivePrompt)
+        } else {
+            aiRepository.sendTextTurn(proactivePrompt)
+        }
+    }
+
+    fun setCompanionName(name: String) {
+        scope.launch {
+            preferencesManager.setCompanionName(name)
+            if (aiRepository.isConnected) {
+                reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
+            }
+        }
+    }
+
+    fun setUserNickname(nickname: String) {
+        scope.launch {
+            preferencesManager.setUserNickname(nickname)
+            if (aiRepository.isConnected) {
+                reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
+            }
+        }
+    }
+
+    fun setClingyFlirtyEnabled(enabled: Boolean) {
+        scope.launch {
+            preferencesManager.setClingyFlirtyEnabled(enabled)
+            _snapshot.update {
+                it.copy(
+                    statusNotice = if (enabled) {
+                        "Clingy & flirty real-person pipeline ON ♡"
+                    } else {
+                        "Switched to relaxed best-friend tone."
+                    }
+                )
+            }
+            if (aiRepository.isConnected) {
+                reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
+            }
+        }
+    }
+
+    fun setProactiveReachOutEnabled(enabled: Boolean) {
+        scope.launch {
+            preferencesManager.setProactiveReachOutEnabled(enabled)
+            if (enabled && aiRepository.isConnected) {
+                startCompanionLifeLoop()
+            } else if (!enabled) {
+                companionLifeJob?.cancel()
+                companionLifeJob = null
+            }
+        }
+    }
+
+    fun setProactiveIntervalSec(seconds: Int) {
+        scope.launch {
+            preferencesManager.setProactiveIntervalSec(seconds)
+        }
+    }
+
+    fun addManualMemory(category: CompanionMemoryCategory, content: String) {
+        scope.launch {
+            sessionRepository.saveCompanionMemory(category, content, importance = 4)
+            _snapshot.update { it.copy(statusNotice = "Saved to ${_settings.value.companionName}'s memory ♡") }
+        }
+    }
+
+    fun deleteMemory(memoryId: Long) {
+        scope.launch {
+            sessionRepository.deleteCompanionMemory(memoryId)
+        }
+    }
+
+    fun clearAllMemories() {
+        scope.launch {
+            sessionRepository.clearAllCompanionMemories()
+        }
     }
 
     companion object {

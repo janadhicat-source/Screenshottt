@@ -171,6 +171,7 @@ private fun ScreenPulseRoot(
     val historyQuery by viewModel.historyQuery.collectAsStateWithLifecycle()
     val selectedSessionId by viewModel.selectedSessionId.collectAsStateWithLifecycle()
     val selectedSessionMessages by viewModel.selectedSessionMessages.collectAsStateWithLifecycle()
+    val memories by viewModel.memories.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.LIVE) }
     var showScreenShareDisclosure by remember { mutableStateOf(false) }
@@ -381,6 +382,7 @@ private fun ScreenPulseRoot(
                         AppTab.LIVE -> LiveStudioScreen(
                             snapshot = snapshot,
                             settings = settings,
+                            memories = memories,
                             hasOverlayPermission = hasOverlayPermission,
                             onRequestScreenShare = { showScreenShareDisclosure = true },
                             onStopScreenShare = {
@@ -406,6 +408,16 @@ private fun ScreenPulseRoot(
                             onSwitchModel = viewModel::switchPrimaryModel,
                             onSwitchPersona = { persona -> viewModel.switchPersona(persona) },
                             onSwitchLanguage = viewModel::switchLanguage,
+                            onPokeCompanion = viewModel::pokeCompanion,
+                            onToggleClingyFlirty = viewModel::setClingyFlirtyEnabled,
+                            onToggleProactiveReachOut = viewModel::setProactiveReachOutEnabled,
+                            onSaveCompanionNames = { newCompName, newUserNick ->
+                                viewModel.setCompanionName(newCompName)
+                                viewModel.setUserNickname(newUserNick)
+                            },
+                            onAddManualMemory = viewModel::addManualMemory,
+                            onDeleteMemory = viewModel::deleteMemory,
+                            onClearAllMemories = viewModel::clearAllMemories,
                             onNewSession = viewModel::startNewSession,
                             onSendPrompt = viewModel::sendPrompt,
                             onReplayVoice = viewModel::replayVoice,
@@ -492,6 +504,9 @@ private fun ScreenPulseRoot(
                             onSetThemeMode = viewModel::setThemeMode,
                             onSwitchPersona = viewModel::switchPersona,
                             onSetExpressiveVoice = viewModel::setExpressiveVoiceEnabled,
+                            onToggleClingyFlirty = viewModel::setClingyFlirtyEnabled,
+                            onToggleProactiveReachOut = viewModel::setProactiveReachOutEnabled,
+                            onSetProactiveIntervalSec = viewModel::setProactiveIntervalSec,
                             onSetLanguage = viewModel::switchLanguage,
                             onSetLive1Voice = viewModel::switchLive1Voice,
                             onSaveGeminiApiKey = viewModel::saveGeminiApiKey,

@@ -50,3 +50,13 @@ data class SessionWithCount(
     val resumeToken: String,
     val messageCount: Int
 )
+
+@Entity(tableName = "companion_memories")
+data class CompanionMemoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val category: String,
+    val content: String,
+    val importance: Int = 3,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val lastRecalledAtMs: Long = System.currentTimeMillis()
+)
