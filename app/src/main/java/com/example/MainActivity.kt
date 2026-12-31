@@ -172,6 +172,7 @@ private fun ScreenPulseRoot(
     val selectedSessionId by viewModel.selectedSessionId.collectAsStateWithLifecycle()
     val selectedSessionMessages by viewModel.selectedSessionMessages.collectAsStateWithLifecycle()
     val memories by viewModel.memories.collectAsStateWithLifecycle()
+    val customSinhalaPhrases by viewModel.customSinhalaPhrases.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.LIVE) }
     var showScreenShareDisclosure by remember { mutableStateOf(false) }
@@ -383,6 +384,7 @@ private fun ScreenPulseRoot(
                             snapshot = snapshot,
                             settings = settings,
                             memories = memories,
+                            customSinhalaPhrases = customSinhalaPhrases,
                             hasOverlayPermission = hasOverlayPermission,
                             onRequestScreenShare = { showScreenShareDisclosure = true },
                             onStopScreenShare = {
@@ -418,6 +420,8 @@ private fun ScreenPulseRoot(
                             onAddManualMemory = viewModel::addManualMemory,
                             onDeleteMemory = viewModel::deleteMemory,
                             onClearAllMemories = viewModel::clearAllMemories,
+                            onAddCustomSinhalaPhrase = viewModel::addCustomSinhalaPhrase,
+                            onDeleteCustomSinhalaPhrase = viewModel::deleteCustomSinhalaPhrase,
                             onNewSession = viewModel::startNewSession,
                             onSendPrompt = viewModel::sendPrompt,
                             onReplayVoice = viewModel::replayVoice,

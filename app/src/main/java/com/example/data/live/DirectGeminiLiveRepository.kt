@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -88,6 +89,9 @@ class DirectGeminiLiveRepository(
     @Volatile
     private var activeModel: LiveModelOption = LiveModelOption.GEMINI_LIVE_1
 
+    private var messageQueue: Channel<String>? = null
+    private var messageConsumerJob: Job? = null
+
     override suspend fun connect(
         model: LiveModelOption,
         resumeToken: String?,
@@ -97,7 +101,8 @@ class DirectGeminiLiveRepository(
         language: SpokenLanguage,
         voiceOption: LiveVoiceOption,
         apiKeyOverride: String,
-        companionContextPrompt: String
+        companionContextPrompt: String,
+        sinhalaTrainingPrompt: String
     ): Result<String> {
         val effectiveKey = LivePromptBuilder.resolveEffectiveApiKey(apiKeyOverride)
         if (effectiveKey.isBlank()) {
@@ -124,8 +129,18 @@ class DirectGeminiLiveRepository(
             expressiveVoice = expressiveVoice,
             customPersonaPrompt = customPersonaPrompt,
             language = language,
-            companionContextPrompt = companionContextPrompt
+            companionContextPrompt = companionContextPrompt,
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt
         ).toString()
+
+        val queue = Channel<String>(Channel.UNLIMITED)
+        messageQueue = queue
+        messageConsumerJob?.cancel()
+        messageConsumerJob = repoScope.launch {
+            for (rawText in queue) {
+                handleServerJson(rawText, model.id, setupWait)
+            }
+        }
 
         val request = Request.Builder().url(wsUrl).build()
 
@@ -140,12 +155,11 @@ class DirectGeminiLiveRepository(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                repoScope.launch { handleServerJson(text, model.id, setupWait) }
+                queue.trySend(text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                val utf8 = bytes.utf8()
-                repoScope.launch { handleServerJson(utf8, model.id, setupWait) }
+                queue.trySend(bytes.utf8())
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -470,6 +484,10 @@ class DirectGeminiLiveRepository(
         isSocketOpen = false
         setupDeferred?.cancel()
         setupDeferred = null
+        messageQueue?.close()
+        messageQueue = null
+        messageConsumerJob?.cancel()
+        messageConsumerJob = null
         val prev = webSocket
         webSocket = null
         prev?.let { runCatching { it.close(1000, "Client closing") } }
@@ -496,22 +514,24 @@ class DirectGeminiLiveRepository(
         expressiveVoice: Boolean,
         customPersonaPrompt: String,
         language: SpokenLanguage,
-        companionContextPrompt: String
+        companionContextPrompt: String,
+        sinhalaTrainingPrompt: String
     ): JsonObject {
         val systemPrompt = LivePromptBuilder.buildSystemPrompt(
             persona = persona,
             expressiveVoice = expressiveVoice,
             customPersonaPrompt = customPersonaPrompt,
             language = language,
-            companionContextPrompt = companionContextPrompt
+            companionContextPrompt = companionContextPrompt,
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt
         )
         return buildJsonObject {
             put("setup", buildJsonObject {
                 put("model", "models/$modelId")
                 put("generationConfig", buildJsonObject {
                     val temp = when {
-                        expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 0.98
-                        expressiveVoice -> 0.94
+                        expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 0.90
+                        expressiveVoice -> 0.88
                         else -> 0.65
                     }
                     put("temperature", temp)

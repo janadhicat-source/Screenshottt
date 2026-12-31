@@ -16,6 +16,7 @@ import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveSessionSnapshot
 import com.example.data.model.LiveVoiceOption
 import com.example.data.model.SessionSummary
+import com.example.data.model.SinhalaPhraseEntry
 import com.example.data.model.SpokenLanguage
 import com.example.data.model.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -82,6 +83,14 @@ class MainViewModel(
             initialValue = emptyList()
         )
 
+    val customSinhalaPhrases: StateFlow<List<SinhalaPhraseEntry>> =
+        sessionRepository.observeCustomSinhalaPhrases()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = emptyList()
+            )
+
     fun sendPrompt(text: String) = sessionManager.sendPrompt(text)
     fun startAutoRead() = sessionManager.startAutoRead()
     fun stopAutoRead() = sessionManager.stopAutoRead()
@@ -133,6 +142,9 @@ class MainViewModel(
         sessionManager.addManualMemory(category, content)
     fun deleteMemory(memoryId: Long) = sessionManager.deleteMemory(memoryId)
     fun clearAllMemories() = sessionManager.clearAllMemories()
+    fun addCustomSinhalaPhrase(sinhala: String, singlish: String, meaning: String, note: String = "") =
+        sessionManager.addCustomSinhalaPhrase(sinhala, singlish, meaning, note)
+    fun deleteCustomSinhalaPhrase(phraseId: Long) = sessionManager.deleteCustomSinhalaPhrase(phraseId)
 
     fun setFallbackModel(model: LiveModelOption) {
         viewModelScope.launch { preferencesManager.setFallbackModel(model) }

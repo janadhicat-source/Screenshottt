@@ -50,7 +50,8 @@ interface AiRepository {
         language: SpokenLanguage = SpokenLanguage.BILINGUAL,
         voiceOption: LiveVoiceOption = LiveVoiceOption.AOEDE,
         apiKeyOverride: String = "",
-        companionContextPrompt: String = ""
+        companionContextPrompt: String = "",
+        sinhalaTrainingPrompt: String = ""
     ): Result<String>
 
     suspend fun sendTextTurn(prompt: String)

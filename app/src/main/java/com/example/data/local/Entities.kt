@@ -60,3 +60,13 @@ data class CompanionMemoryEntity(
     val createdAtMs: Long = System.currentTimeMillis(),
     val lastRecalledAtMs: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "custom_sinhala_phrases")
+data class CustomSinhalaPhraseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sinhala: String,
+    val singlish: String,
+    val meaning: String,
+    val note: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
+)

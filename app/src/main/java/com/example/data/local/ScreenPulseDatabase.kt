@@ -9,8 +9,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [SessionEntity::class, TranscriptEntity::class, CompanionMemoryEntity::class],
-    version = 2,
+    entities = [
+        SessionEntity::class,
+        TranscriptEntity::class,
+        CompanionMemoryEntity::class,
+        CustomSinhalaPhraseEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class ScreenPulseDatabase : RoomDatabase() {
@@ -37,13 +42,30 @@ abstract class ScreenPulseDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_sinhala_phrases` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sinhala` TEXT NOT NULL,
+                        `singlish` TEXT NOT NULL,
+                        `meaning` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScreenPulseDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ScreenPulseDatabase::class.java,
                     "screenpulse_live.db"
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

@@ -284,7 +284,8 @@ class FirebaseLiveSessionRepository(
         expressiveVoice: Boolean,
         customPersonaPrompt: String,
         language: SpokenLanguage,
-        companionContextPrompt: String
+        companionContextPrompt: String,
+        sinhalaTrainingPrompt: String
     ): Content = content {
         text(
             LivePromptBuilder.buildSystemPrompt(
@@ -292,7 +293,8 @@ class FirebaseLiveSessionRepository(
                 expressiveVoice = expressiveVoice,
                 customPersonaPrompt = customPersonaPrompt,
                 language = language,
-                companionContextPrompt = companionContextPrompt
+                companionContextPrompt = companionContextPrompt,
+                sinhalaTrainingPrompt = sinhalaTrainingPrompt
             )
         )
     }
@@ -303,14 +305,15 @@ class FirebaseLiveSessionRepository(
         expressiveVoice: Boolean,
         customPersonaPrompt: String,
         language: SpokenLanguage,
-        companionContextPrompt: String
+        companionContextPrompt: String,
+        sinhalaTrainingPrompt: String
     ): LiveGenerativeModel =
         Firebase.ai.liveModel(
             modelName = option.id,
             generationConfig = liveGenerationConfig {
                 temperature = when {
-                    expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 0.98f
-                    expressiveVoice -> 0.92f
+                    expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 0.90f
+                    expressiveVoice -> 0.88f
                     else -> 0.6f
                 }
                 responseModality = ResponseModality.AUDIO
@@ -324,7 +327,8 @@ class FirebaseLiveSessionRepository(
                 expressiveVoice = expressiveVoice,
                 customPersonaPrompt = customPersonaPrompt,
                 language = language,
-                companionContextPrompt = companionContextPrompt
+                companionContextPrompt = companionContextPrompt,
+                sinhalaTrainingPrompt = sinhalaTrainingPrompt
             )
         )
 
@@ -337,7 +341,8 @@ class FirebaseLiveSessionRepository(
         language: SpokenLanguage,
         voiceOption: LiveVoiceOption,
         apiKeyOverride: String,
-        companionContextPrompt: String
+        companionContextPrompt: String,
+        sinhalaTrainingPrompt: String
     ): Result<String> {
         val isFirebaseReady = runCatching { FirebaseApp.getInstance() }.isSuccess
         if (!isFirebaseReady) {
@@ -358,7 +363,8 @@ class FirebaseLiveSessionRepository(
                 expressiveVoice = expressiveVoice,
                 customPersonaPrompt = customPersonaPrompt,
                 language = language,
-                companionContextPrompt = companionContextPrompt
+                companionContextPrompt = companionContextPrompt,
+                sinhalaTrainingPrompt = sinhalaTrainingPrompt
             )
             val session = liveModel.connect()
             activeSession = session

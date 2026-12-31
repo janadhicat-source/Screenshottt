@@ -24,8 +24,10 @@ class PcmAudioPlayer(
         Thread(r, "ScreenPulsePcmOut").apply { priority = Thread.MAX_PRIORITY }
     }
 
+    private val trackLock = Any()
     private var audioTrack: AudioTrack? = null
     private val isMutedFlag = AtomicBoolean(false)
+    private val needsPreRoll = AtomicBoolean(true)
     private val flushGeneration = AtomicLong(0L)
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -33,46 +35,55 @@ class PcmAudioPlayer(
     @Volatile
     private var lastWriteTimestampMs = 0L
 
-    private fun ensureTrack(): AudioTrack? {
-        val existing = audioTrack
-        if (existing != null && existing.state == AudioTrack.STATE_INITIALIZED) {
-            return existing
-        }
-        return try {
-            val minBuffer = AudioTrack.getMinBufferSize(
-                sampleRateHz,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(sampleRateHz / 5)
+    @Volatile
+    private var framesWrittenSinceStart = 0L
 
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRateHz)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBuffer * 2)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+    private val preRollSilence: ByteArray = ByteArray((sampleRateHz * 2 * 12) / 1000)
+
+    private fun ensureTrack(): AudioTrack? {
+        synchronized(trackLock) {
+            val existing = audioTrack
+            if (existing != null && existing.state == AudioTrack.STATE_INITIALIZED) {
+                return existing
+            }
+            return try {
+                val minBuffer = AudioTrack.getMinBufferSize(
+                    sampleRateHz,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(sampleRateHz / 4)
+
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRateHz)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuffer * 4)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                        }
                     }
-                }
-                .build()
-            track.play()
-            audioTrack = track
-            track
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed creating AudioTrack", e)
-            null
+                    .build()
+                track.play()
+                framesWrittenSinceStart = 0L
+                needsPreRoll.set(true)
+                audioTrack = track
+                track
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed creating AudioTrack", e)
+                null
+            }
         }
     }
 
@@ -94,8 +105,15 @@ class PcmAudioPlayer(
                     track.play()
                 }
                 _isPlaying.value = true
+                if (needsPreRoll.compareAndSet(true, false)) {
+                    track.write(preRollSilence, 0, preRollSilence.size, AudioTrack.WRITE_BLOCKING)
+                    framesWrittenSinceStart += preRollSilence.size / 2
+                }
                 lastWriteTimestampMs = System.currentTimeMillis()
-                track.write(pcmBytes, 0, pcmBytes.size, AudioTrack.WRITE_BLOCKING)
+                val writtenBytes = track.write(pcmBytes, 0, pcmBytes.size, AudioTrack.WRITE_BLOCKING)
+                if (writtenBytes > 0) {
+                    framesWrittenSinceStart += writtenBytes / 2
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "PCM write error", e)
                 _isPlaying.value = false
@@ -110,52 +128,68 @@ class PcmAudioPlayer(
                 _isPlaying.value = false
                 return@execute
             }
-            val elapsed = System.currentTimeMillis() - lastWriteTimestampMs
-            if (elapsed > 380L) {
+            val track = synchronized(trackLock) { audioTrack }
+            val startWait = System.currentTimeMillis()
+            while (flushGeneration.get() == scheduledGen && !isMutedFlag.get()) {
+                val headPos = runCatching {
+                    if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+                        track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    } else {
+                        framesWrittenSinceStart
+                    }
+                }.getOrDefault(framesWrittenSinceStart)
+
+                val remainingFrames = framesWrittenSinceStart - headPos
+                val elapsedSinceWrite = System.currentTimeMillis() - lastWriteTimestampMs
+                val waitedTotal = System.currentTimeMillis() - startWait
+                if ((remainingFrames <= 120L && elapsedSinceWrite >= 140L) || waitedTotal >= 1400L) {
+                    break
+                }
+                runCatching { Thread.sleep(35L) }
+            }
+            if (flushGeneration.get() == scheduledGen) {
+                needsPreRoll.set(true)
                 _isPlaying.value = false
-            } else {
-                // Wait in short slices so barge-in flush cancels the tail sleep immediately.
-                var remaining = 340L - elapsed.coerceAtLeast(0L)
-                while (remaining > 0L && flushGeneration.get() == scheduledGen && !isMutedFlag.get()) {
-                    val step = remaining.coerceAtMost(50L)
-                    runCatching { Thread.sleep(step) }
-                    remaining -= step
-                }
-                if (flushGeneration.get() == scheduledGen) {
-                    _isPlaying.value = false
-                }
             }
         }
     }
 
     fun flush() {
         flushGeneration.incrementAndGet()
+        needsPreRoll.set(true)
         _isPlaying.value = false
-        try {
-            audioTrack?.let { track ->
-                if (track.state == AudioTrack.STATE_INITIALIZED) {
-                    track.pause()
-                    track.flush()
-                    track.play()
+        synchronized(trackLock) {
+            try {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        track.pause()
+                        track.flush()
+                        track.play()
+                        framesWrittenSinceStart = runCatching {
+                            track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                        }.getOrDefault(0L)
+                    }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "AudioTrack flush failed", e)
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "AudioTrack flush failed", e)
         }
     }
 
     fun release() {
         flushGeneration.incrementAndGet()
         _isPlaying.value = false
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "AudioTrack release failed", e)
-        } finally {
-            audioTrack = null
-            writerExecutor.shutdownNow()
+        synchronized(trackLock) {
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "AudioTrack release failed", e)
+            } finally {
+                audioTrack = null
+                writerExecutor.shutdownNow()
+            }
         }
     }
 

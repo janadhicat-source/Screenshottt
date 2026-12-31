@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,6 +77,7 @@ fun CompanionSoulCard(
     onToggleClingyFlirty: (Boolean) -> Unit,
     onToggleProactive: (Boolean) -> Unit,
     onOpenMemories: () -> Unit,
+    onOpenSinhalaDb: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "soul_heartbeat")
@@ -235,6 +237,20 @@ fun CompanionSoulCard(
                     },
                     label = { Text("Memory ($memoriesCount)", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                     modifier = Modifier.testTag("companion_memories_button")
+                )
+
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenSinhalaDb,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Translate,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = { Text("Sinhala DB", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                    modifier = Modifier.testTag("open_sinhala_db_button")
                 )
             }
         }

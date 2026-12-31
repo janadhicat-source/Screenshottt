@@ -72,4 +72,16 @@ interface SessionDao {
 
     @Query("DELETE FROM companion_memories")
     suspend fun clearAllCompanionMemories()
+
+    @Query("SELECT * FROM custom_sinhala_phrases ORDER BY createdAtMs DESC")
+    fun observeCustomSinhalaPhrases(): Flow<List<CustomSinhalaPhraseEntity>>
+
+    @Query("SELECT * FROM custom_sinhala_phrases ORDER BY createdAtMs DESC")
+    suspend fun getAllCustomSinhalaPhrases(): List<CustomSinhalaPhraseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCustomSinhalaPhrase(phrase: CustomSinhalaPhraseEntity): Long
+
+    @Query("DELETE FROM custom_sinhala_phrases WHERE id = :phraseId")
+    suspend fun deleteCustomSinhalaPhraseById(phraseId: Long)
 }

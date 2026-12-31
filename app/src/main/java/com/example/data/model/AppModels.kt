@@ -377,3 +377,25 @@ data class LiveSessionSnapshot(
     val memoriesCount: Int = 0,
     val messages: List<ChatMessage> = emptyList()
 )
+
+enum class SinhalaCategory(val label: String, val subtitle: String) {
+    PRONOUNS_ADDRESS("Pronouns & Greetings", "Casual I/you/we & natural starters"),
+    VERBS_CONJUGATION("Verbs & Endings", "Clean -නවා / -ලා / -න්න / -කෝ forms"),
+    PARTICLES_SLANG("Particles & Slang", "නේ, අනේ, අප්පා, බං, කෝ, හරිද"),
+    MODALS_HELPERS("Want, Can & Negative", "ඕනේ, එපා, පුළුවන්, බෑ, නෑ"),
+    BESTIE_FLIRTY("Bestie & Flirty", "Real young Sri Lankan girl casual talk"),
+    SCREEN_SINGLISH("Screen Singlish", "English app names + Sinhala grammar"),
+    FIX_BROKEN_AI("Fix Broken AI", "Avoid stiff or cut-off AI phrasing"),
+    CUSTOM("My Phrases", "Custom Sinhala words you taught her")
+}
+
+data class SinhalaPhraseEntry(
+    val id: String,
+    val category: SinhalaCategory,
+    val sinhala: String,
+    val singlish: String,
+    val englishMeaning: String,
+    val pronunciationTip: String,
+    val avoidBrokenForm: String = "",
+    val customId: Long? = null
+)

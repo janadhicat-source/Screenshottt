@@ -5,6 +5,8 @@ import com.example.data.model.CompanionMemory
 import com.example.data.model.CompanionMemoryCategory
 import com.example.data.model.MessageRole
 import com.example.data.model.SessionSummary
+import com.example.data.model.SinhalaCategory
+import com.example.data.model.SinhalaPhraseEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -146,4 +148,55 @@ class SessionRepository(private val dao: SessionDao) {
 
     suspend fun clearAllCompanionMemories() =
         dao.clearAllCompanionMemories()
+
+    fun observeCustomSinhalaPhrases(): Flow<List<SinhalaPhraseEntry>> =
+        dao.observeCustomSinhalaPhrases().map { list ->
+            list.map { row ->
+                SinhalaPhraseEntry(
+                    id = "custom_${row.id}",
+                    category = SinhalaCategory.CUSTOM,
+                    sinhala = row.sinhala,
+                    singlish = row.singlish,
+                    englishMeaning = row.meaning,
+                    pronunciationTip = row.note.ifBlank { "Custom user phrase — speak naturally." },
+                    customId = row.id
+                )
+            }
+        }
+
+    suspend fun getCustomSinhalaPhrases(): List<SinhalaPhraseEntry> =
+        dao.getAllCustomSinhalaPhrases().map { row ->
+            SinhalaPhraseEntry(
+                id = "custom_${row.id}",
+                category = SinhalaCategory.CUSTOM,
+                sinhala = row.sinhala,
+                singlish = row.singlish,
+                englishMeaning = row.meaning,
+                pronunciationTip = row.note.ifBlank { "Custom user phrase — speak naturally." },
+                customId = row.id
+            )
+        }
+
+    suspend fun saveCustomSinhalaPhrase(
+        sinhala: String,
+        singlish: String,
+        meaning: String,
+        note: String = ""
+    ): Long? {
+        val cleanSi = sinhala.trim().take(160)
+        val cleanSg = singlish.trim().take(160)
+        val cleanMean = meaning.trim().take(160)
+        if (cleanSi.isEmpty() && cleanSg.isEmpty()) return null
+        return dao.insertCustomSinhalaPhrase(
+            CustomSinhalaPhraseEntity(
+                sinhala = cleanSi.ifBlank { cleanSg },
+                singlish = cleanSg.ifBlank { cleanSi },
+                meaning = cleanMean.ifBlank { "Casual Sinhala phrase" },
+                note = note.trim().take(180)
+            )
+        )
+    }
+
+    suspend fun deleteCustomSinhalaPhrase(phraseId: Long) =
+        dao.deleteCustomSinhalaPhraseById(phraseId)
 }

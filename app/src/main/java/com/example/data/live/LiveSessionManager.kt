@@ -22,6 +22,7 @@ import com.example.data.model.MessageRole
 import com.example.data.model.PointerShape
 import com.example.data.model.ScreenPointerTarget
 import com.example.data.model.SessionConnectionState
+import com.example.data.model.SinhalaPhraseEntry
 import com.example.data.model.SpokenLanguage
 import com.example.service.CapturedFrame
 import com.example.service.ScreenControlBridge
@@ -94,6 +95,18 @@ class LiveSessionManager(
     @Volatile
     private var cachedMemories: List<CompanionMemory> = emptyList()
 
+    @Volatile
+    private var cachedCustomSinhalaPhrases: List<SinhalaPhraseEntry> = emptyList()
+
+    @Volatile
+    private var lastProactivePeekFrame: CapturedFrame? = null
+
+    @Volatile
+    private var userTurnCounter: Int = 0
+
+    private val recentAssistantReplies = ArrayDeque<String>()
+    private val recentProactiveScenarios = ArrayDeque<Int>()
+
     private val assistantDraftBuffer = StringBuilder()
     private val userTranscriptBuffer = StringBuilder()
 
@@ -148,6 +161,12 @@ class LiveSessionManager(
             sessionRepository.observeMemories().collect { memories ->
                 cachedMemories = memories
                 _snapshot.update { it.copy(memoriesCount = memories.size) }
+            }
+        }
+
+        scope.launch {
+            sessionRepository.observeCustomSinhalaPhrases().collect { phrases ->
+                cachedCustomSinhalaPhrases = phrases
             }
         }
 
@@ -229,6 +248,9 @@ class LiveSessionManager(
                 val finalReply = assistantDraftBuffer.toString().trim()
                 assistantDraftBuffer.clear()
                 val displayReply = finalReply.replace(END_MARKER, "").trim()
+                if (displayReply.isNotBlank()) {
+                    recordAssistantReply(displayReply)
+                }
                 val sessionId = _snapshot.value.activeSessionId
                 if (displayReply.isNotBlank() && sessionId != null) {
                     sessionRepository.appendMessage(
@@ -793,15 +815,29 @@ class LiveSessionManager(
         val prefs = preferencesManager.settingsFlow.first()
         val targetModel = if (useFallback) prefs.fallbackModel else prefs.primaryModel
         val tokenToResume = current.resumeToken.ifBlank { null }
-        val memories = sessionRepository.getTopMemories(12)
+        val memories = sessionRepository.getTopMemories(14)
+        val customPhrases = sessionRepository.getCustomSinhalaPhrases().also {
+            cachedCustomSinhalaPhrases = it
+        }
         val affection = preferencesManager.affectionLevelFlow.first()
+        val recentMsgs = _snapshot.value.messages.takeLast(8)
+        val rotationSeed = (System.currentTimeMillis() / 1000L).toInt()
         val companionContext = LivePromptBuilder.buildCompanionContextPrompt(
             companionName = prefs.companionName,
             userNickname = prefs.userNickname,
             affectionLevel = affection,
             clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
-            memories = memories
+            memories = memories,
+            recentMessages = recentMsgs
         )
+        val sinhalaTrainingPrompt = if (prefs.spokenLanguage != SpokenLanguage.ENGLISH) {
+            SinhalaSpokenDatabase.buildSinhalaTrainingPrompt(
+                customPhrases = customPhrases,
+                rotationSeed = rotationSeed
+            )
+        } else {
+            ""
+        }
 
         _snapshot.update {
             it.copy(
@@ -827,7 +863,8 @@ class LiveSessionManager(
             language = prefs.spokenLanguage,
             voiceOption = prefs.live1Voice,
             apiKeyOverride = prefs.geminiApiKey,
-            companionContextPrompt = companionContext
+            companionContextPrompt = companionContext,
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt
         )
         val resumeToken = result.getOrElse { err ->
             val errMsg = err.message.orEmpty()
@@ -1132,11 +1169,14 @@ class LiveSessionManager(
                     }
                     val activePersona = _snapshot.value.activePersona
                     val prefsNow = _settings.value
+                    val currentTurn = userTurnCounter++
                     val personaCue = LivePromptBuilder.buildPersonaTurnReminder(
                         persona = activePersona,
                         clingyFlirtyEnabled = prefsNow.clingyFlirtyEnabled,
                         companionName = prefsNow.companionName,
-                        userNickname = prefsNow.userNickname
+                        userNickname = prefsNow.userNickname,
+                        turnIndex = currentTurn,
+                        recentAssistantReplies = recentAssistantReplies.toList()
                     )
                     if (personaCue.isNotEmpty()) {
                         append(personaCue)
@@ -2570,30 +2610,55 @@ class LiveSessionManager(
         } else {
             null
         }
+        val prevPeek = lastProactivePeekFrame
+        val screenActuallyChanged = peekedFrame != null &&
+            (prevPeek == null || peekedFrame.meanLuminanceDiff(prevPeek) >= ACTION_SCREEN_CHANGE_THRESHOLD)
         if (peekedFrame != null) {
+            lastProactivePeekFrame = peekedFrame
             recordFrameTelemetryOnly(peekedFrame, sessionId)
         }
 
-        val anchorsText = peekedFrame?.uiAnchors
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { com.example.service.ScreenGridAnnotator.formatAnchorsForPrompt(it) }
-            .orEmpty()
+        val scenarioIndex = LivePromptBuilder.pickFreshScenarioIndex(
+            triggerCount = nextCount,
+            ignoredStreak = nextStreak,
+            clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
+            hasNewScreen = screenActuallyChanged || (isManualPoke && peekedFrame != null),
+            hasMemories = cachedMemories.isNotEmpty(),
+            recentScenarioIds = recentProactiveScenarios.toList()
+        )
+        recentProactiveScenarios.addLast(scenarioIndex)
+        while (recentProactiveScenarios.size > 6) {
+            recentProactiveScenarios.removeFirst()
+        }
+
+        val anchorsText = if (screenActuallyChanged || (isManualPoke && peekedFrame != null)) {
+            peekedFrame?.uiAnchors
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { com.example.service.ScreenGridAnnotator.formatAnchorsForPrompt(it) }
+                .orEmpty()
+        } else {
+            ""
+        }
 
         val proactivePrompt = LivePromptBuilder.buildProactiveTurnPrompt(
+            scenarioIndex = scenarioIndex,
             triggerIndex = nextCount,
             companionName = prefs.companionName,
             userNickname = prefs.userNickname,
             ignoredStreak = nextStreak,
             clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
-            hasScreenshot = peekedFrame != null,
+            hasNewScreen = screenActuallyChanged || (isManualPoke && peekedFrame != null),
             anchorsSummary = anchorsText,
             memories = cachedMemories,
+            recentAssistantReplies = recentAssistantReplies.toList(),
+            spokenLanguage = prefs.spokenLanguage,
             isManualPoke = isManualPoke
         )
 
         val defaultMood = when {
             nextStreak >= 2 && prefs.clingyFlirtyEnabled -> EmotionMood.POUTY
-            peekedFrame != null -> EmotionMood.FLIRTY
+            scenarioIndex == 0 && screenActuallyChanged -> EmotionMood.FLIRTY
+            scenarioIndex in listOf(4, 5, 11) -> EmotionMood.LAUGHING
             prefs.clingyFlirtyEnabled -> EmotionMood.CLINGY
             else -> EmotionMood.WARM
         }
@@ -2610,13 +2675,14 @@ class LiveSessionManager(
                     vibeTag = when {
                         isManualPoke -> "Giggling & Teasing"
                         nextStreak >= 2 -> "Pouty (Notice Me)"
-                        peekedFrame != null -> "Nosy & Flirty"
+                        scenarioIndex == 0 && screenActuallyChanged -> "Nosy & Flirty"
+                        scenarioIndex in listOf(4, 5, 11) -> "Random & Goofy"
                         else -> "Missing You ♡"
                     },
-                    currentActivity = if (peekedFrame != null) {
+                    currentActivity = if (scenarioIndex == 0 && screenActuallyChanged) {
                         "Peeking over your shoulder…"
                     } else {
-                        "Reaching out to you"
+                        "Thinking of something new"
                     }
                 ),
                 statusNotice = if (isManualPoke) {
@@ -2627,10 +2693,19 @@ class LiveSessionManager(
             )
         }
 
-        if (peekedFrame != null) {
+        if (peekedFrame != null && (screenActuallyChanged || isManualPoke)) {
             aiRepository.sendSnapshotAndTextTurn(peekedFrame.jpegBytes, proactivePrompt)
         } else {
             aiRepository.sendTextTurn(proactivePrompt)
+        }
+    }
+
+    private fun recordAssistantReply(reply: String) {
+        val clean = reply.replace(Regex("\\s+"), " ").trim()
+        if (clean.isBlank()) return
+        recentAssistantReplies.addLast(clean.take(120))
+        while (recentAssistantReplies.size > 8) {
+            recentAssistantReplies.removeFirst()
         }
     }
 
@@ -2704,6 +2779,22 @@ class LiveSessionManager(
     fun clearAllMemories() {
         scope.launch {
             sessionRepository.clearAllCompanionMemories()
+        }
+    }
+
+    fun addCustomSinhalaPhrase(sinhala: String, singlish: String, meaning: String, note: String = "") {
+        scope.launch {
+            sessionRepository.saveCustomSinhalaPhrase(sinhala, singlish, meaning, note)
+            _snapshot.update { it.copy(statusNotice = "Saved Sinhala phrase to Maya's vocabulary ♡") }
+            if (aiRepository.isConnected) {
+                reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
+            }
+        }
+    }
+
+    fun deleteCustomSinhalaPhrase(phraseId: Long) {
+        scope.launch {
+            sessionRepository.deleteCustomSinhalaPhrase(phraseId)
         }
     }
 

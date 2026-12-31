@@ -95,11 +95,13 @@ import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveSessionSnapshot
 import com.example.data.model.MessageRole
 import com.example.data.model.SessionConnectionState
+import com.example.data.model.SinhalaPhraseEntry
 import com.example.data.model.SpokenLanguage
 import com.example.ui.components.CompanionMemoryDialog
 import com.example.ui.components.CompanionSoulCard
 import com.example.ui.components.FirebaseNoticeBanner
 import com.example.ui.components.PulseWaveform
+import com.example.ui.components.SinhalaDatabaseDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LiveEmeraldContainer
@@ -123,6 +125,7 @@ fun LiveStudioScreen(
     snapshot: LiveSessionSnapshot,
     settings: AppSettings,
     memories: List<CompanionMemory>,
+    customSinhalaPhrases: List<SinhalaPhraseEntry>,
     hasOverlayPermission: Boolean,
     onRequestScreenShare: () -> Unit,
     onStopScreenShare: () -> Unit,
@@ -148,6 +151,8 @@ fun LiveStudioScreen(
     onAddManualMemory: (CompanionMemoryCategory, String) -> Unit,
     onDeleteMemory: (Long) -> Unit,
     onClearAllMemories: () -> Unit,
+    onAddCustomSinhalaPhrase: (String, String, String, String) -> Unit,
+    onDeleteCustomSinhalaPhrase: (Long) -> Unit,
     onNewSession: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onReplayVoice: (String) -> Unit,
@@ -156,6 +161,7 @@ fun LiveStudioScreen(
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
     var showMemoryDialog by rememberSaveable { mutableStateOf(false) }
+    var showSinhalaDialog by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val isCapturing = snapshot.frameTelemetry.captureStatus == CaptureStatus.CAPTURING
@@ -713,7 +719,8 @@ fun LiveStudioScreen(
                     onPokeCompanion = onPokeCompanion,
                     onToggleClingyFlirty = onToggleClingyFlirty,
                     onToggleProactive = onToggleProactiveReachOut,
-                    onOpenMemories = { showMemoryDialog = true }
+                    onOpenMemories = { showMemoryDialog = true },
+                    onOpenSinhalaDb = { showSinhalaDialog = true }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -948,6 +955,16 @@ fun LiveStudioScreen(
             onAddMemory = onAddManualMemory,
             onDeleteMemory = onDeleteMemory,
             onClearAll = onClearAllMemories
+        )
+    }
+
+    if (showSinhalaDialog) {
+        SinhalaDatabaseDialog(
+            customPhrases = customSinhalaPhrases,
+            onDismiss = { showSinhalaDialog = false },
+            onSpeakPhrase = onReplayVoice,
+            onAddCustomPhrase = onAddCustomSinhalaPhrase,
+            onDeleteCustomPhrase = onDeleteCustomSinhalaPhrase
         )
     }
 }
