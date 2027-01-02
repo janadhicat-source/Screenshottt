@@ -15,6 +15,7 @@ import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveSessionSnapshot
 import com.example.data.model.LiveVoiceOption
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.SessionSummary
 import com.example.data.model.SinhalaPhraseEntry
 import com.example.data.model.SpokenLanguage
@@ -112,11 +113,18 @@ class MainViewModel(
     fun togglePrivacyShield() = sessionManager.togglePrivacyShield()
     fun replayVoice(text: String) = sessionManager.replayMessageVoice(text)
     fun dismissNotice() = sessionManager.dismissNotice()
+    fun showStatusNotice(message: String) = sessionManager.showStatusNotice(message)
     fun switchPrimaryModel(model: LiveModelOption) = sessionManager.switchPrimaryModel(model)
     fun switchPersona(persona: CompanionPersona, customPrompt: String? = null) =
         sessionManager.switchPersona(persona, customPrompt)
     fun setExpressiveVoiceEnabled(enabled: Boolean) =
         sessionManager.setExpressiveVoiceEnabled(enabled)
+    fun setSafetyBlockNone(enabled: Boolean) =
+        sessionManager.setSafetyBlockNone(enabled)
+    fun setResponseLengthMode(mode: ResponseLengthMode) =
+        sessionManager.setResponseLengthMode(mode)
+    fun setEchoGuardEnabled(enabled: Boolean) =
+        sessionManager.setEchoGuardEnabled(enabled)
     fun switchLanguage(language: SpokenLanguage) =
         sessionManager.switchLanguage(language)
     fun switchLive1Voice(voice: LiveVoiceOption) =

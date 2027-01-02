@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -9,6 +10,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -38,6 +40,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.ScreenPulseApp
@@ -83,6 +86,7 @@ class OverlayBubbleService : Service() {
     private var magicPointerView: MagicPointerOverlayView? = null
 
     private var isSheetExpanded = false
+    private var lastForegroundMicIncluded: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -125,6 +129,7 @@ class OverlayBubbleService : Service() {
     }
 
     override fun onDestroy() {
+        lastForegroundMicIncluded = null
         ScreenControlBridge.overlayVisibilitySetter = null
         removeOverlayViews()
         serviceScope.cancel()
@@ -151,7 +156,15 @@ class OverlayBubbleService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun promoteToForeground() {
+    private fun promoteToForeground(micActive: Boolean = sessionManager.snapshot.value.isMicActive) {
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val includeMicFgs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && micActive && hasMicPermission
+        if (lastForegroundMicIncluded == includeMicFgs) return
+        lastForegroundMicIncluded = includeMicFgs
+
         val openIntent = PendingIntent.getActivity(
             this,
             200,
@@ -179,12 +192,27 @@ class OverlayBubbleService : Service() {
             .addAction(0, "Stop All", closeIntent)
             .build()
 
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            0
+        val fgsType = when {
+            includeMicFgs -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            else -> 0
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+        runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to set foreground type=$fgsType, falling back to DATA_SYNC", err)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    ServiceCompat.startForeground(
+                        this,
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    )
+                }
+            }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -715,6 +743,7 @@ class OverlayBubbleService : Service() {
             combine(sessionManager.snapshot, sessionManager.settings) { snap, prefs ->
                 snap to prefs
             }.collect { (snap, prefs) ->
+                promoteToForeground(snap.isMicActive)
                 val isActionGuiding = snap.actionGuide.status == ActionTaskStatus.GUIDING
                 syncMagicPointerOverlay(
                     target = snap.actionGuide.activePointer,

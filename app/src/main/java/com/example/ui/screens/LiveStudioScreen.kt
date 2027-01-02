@@ -654,7 +654,7 @@ fun LiveStudioScreen(
                             modifier = Modifier.testTag("live_mic_button")
                         ) {
                             Icon(
-                                imageVector = if (settings.isMuted || !snapshot.isMicActive) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                imageVector = if (snapshot.isMicActive) Icons.Filled.Mic else Icons.Filled.MicOff,
                                 contentDescription = if (snapshot.isMicActive) "Stop live microphone" else "Start live microphone",
                                 tint = when {
                                     snapshot.isMicActive -> LiveEmerald

@@ -74,6 +74,7 @@ import com.example.data.model.CaptureMode
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveVoiceOption
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.SpokenLanguage
 import com.example.data.model.ThemeMode
 import com.example.ui.components.GeminiLive1ConfigCard
@@ -110,6 +111,9 @@ fun SettingsGuideScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSwitchPersona: (CompanionPersona, String?) -> Unit,
     onSetExpressiveVoice: (Boolean) -> Unit,
+    onSetSafetyBlockNone: (Boolean) -> Unit,
+    onSetResponseLengthMode: (ResponseLengthMode) -> Unit,
+    onSetEchoGuard: (Boolean) -> Unit,
     onToggleClingyFlirty: (Boolean) -> Unit,
     onToggleProactiveReachOut: (Boolean) -> Unit,
     onSetProactiveIntervalSec: (Int) -> Unit,
@@ -198,10 +202,17 @@ fun SettingsGuideScreen(
                     icon = Icons.Filled.Mood
                 ) {
                     SwitchSettingRow(
-                        title = "Expressive Emotional Voice",
-                        subtitle = "React naturally with laughter, warmth, sadness & empathy matching your mood",
+                        title = "Expressive Voice Acting",
+                        subtitle = "Natural breaths, giggles, pitch shifts & unscripted delivery (less robotic)",
                         checked = settings.expressiveVoiceEnabled,
                         onCheckedChange = onSetExpressiveVoice
+                    )
+                    SwitchSettingRow(
+                        title = "Safety: BLOCK_NONE (All Themes Allowed)",
+                        subtitle = "All-times-allowed across every model (API BLOCK_NONE on direct Live models; directive on Firebase Live)",
+                        checked = settings.safetyBlockNone,
+                        onCheckedChange = onSetSafetyBlockNone,
+                        switchTestTag = "settings_safety_block_none_switch"
                     )
                     SwitchSettingRow(
                         title = "Clingy & Flirty Real-Person Mode",
@@ -296,6 +307,39 @@ fun SettingsGuideScreen(
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Reply Length & Conversational Depth",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ResponseLengthMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.responseLengthMode == mode,
+                                onClick = { onSetResponseLengthMode(mode) },
+                                label = {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("response_length_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = settings.responseLengthMode.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = settings.companionPersona.subtitle,
@@ -576,6 +620,13 @@ fun SettingsGuideScreen(
                         checked = settings.includeTranscripts,
                         onCheckedChange = onToggleIncludeTranscripts
                     )
+                    SwitchSettingRow(
+                        title = "Echo-Guard Mic Protection",
+                        subtitle = "Prevents speaker playback echo from cutting off long replies mid-sentence; speak loudly to barge in",
+                        checked = settings.echoGuardEnabled,
+                        onCheckedChange = onSetEchoGuard,
+                        switchTestTag = "settings_echo_guard_switch"
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     SliderSettingRow(
                         label = "Speech Rate",
@@ -621,7 +672,7 @@ fun SettingsGuideScreen(
                     icon = Icons.Filled.Security,
                     body = """
                         • Connected: ScreenPulse Live uses Firebase AI Logic Live API (`liveModel`) + App Check over a persistent bidirectional WebSocket.
-                        • Default model: gemini-4-live (Fola native voice) with fallback to gemini-3.8-live (Puck voice).
+                        • Default keyless model: gemini-3.8-live (Leda native voice) with optional gemini-live-1 / gemini-3.1-flash-live-preview direct WebSocket routing.
                         • Screen frames stream continuously via sendVideoRealtime() (JPEG), optional mic audio streams at 16kHz PCM via sendAudioRealtime(), and Gemini replies instantaneously with 24kHz PCM voice + live transcripts.
                         • Privacy Shield immediately pauses frame streaming without stopping MediaProjection.
                     """.trimIndent()

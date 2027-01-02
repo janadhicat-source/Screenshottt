@@ -14,30 +14,31 @@ enum class LiveModelOption(
         defaultVoice = "Leda",
         description = "Direct free-tier Gemini Live 1 WebSocket with youthful cozy prosody, laughter & natural Sinhala."
     ),
-    GEMINI_4_LIVE(
-        id = "gemini-4-live",
-        displayName = "Gemini 4 Live",
-        badge = "FIREBASE",
-        defaultVoice = "Fola",
-        description = "Keyless Firebase AI Logic bidirectional Live model with instant voice, vision & barge-in."
-    ),
     GEMINI_3_8_LIVE(
         id = "gemini-3.8-live",
         displayName = "Gemini 3.8 Live",
-        badge = "FALLBACK",
-        defaultVoice = "Puck",
-        description = "Fast Live API fallback model via Firebase AI Logic."
+        badge = "FIREBASE",
+        defaultVoice = "Leda",
+        description = "Keyless Firebase AI Logic bidirectional Live model with youthful cozy voice, vision & barge-in."
+    ),
+    GEMINI_3_1_FLASH_LIVE(
+        id = "gemini-3.1-flash-live-preview",
+        displayName = "Gemini 3.1 Live",
+        badge = "PREVIEW",
+        defaultVoice = "Leda",
+        description = "Direct Gemini Developer API preview Live model for real-time audio & Sinhala fallback."
     );
 
     val requiresDirectApiKey: Boolean
-        get() = this == GEMINI_LIVE_1
+        get() = this == GEMINI_LIVE_1 || this == GEMINI_3_1_FLASH_LIVE
 
     companion object {
         fun fromId(id: String): LiveModelOption = when (id) {
             "gemini-live-1" -> GEMINI_LIVE_1
-            "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-live" -> GEMINI_4_LIVE
+            "gemini-3.1-flash-live-preview" -> GEMINI_3_1_FLASH_LIVE
+            "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-live",
             "gemini-3.5-flash-lite", "gemini-3.8-live" -> GEMINI_3_8_LIVE
-            else -> GEMINI_4_LIVE
+            else -> GEMINI_3_8_LIVE
         }
     }
 }
@@ -113,21 +114,43 @@ enum class CompanionPersona(
     CUSTOM("Custom Persona", "Custom", "Adapts to your requested role")
 }
 
+enum class ResponseLengthMode(
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    LONG_IMMERSIVE(
+        label = "Long & Immersive",
+        shortLabel = "Long",
+        subtitle = "Full, expressive multi-paragraph storytelling & deep replies"
+    ),
+    BALANCED(
+        label = "Balanced Chat",
+        shortLabel = "Balanced",
+        subtitle = "Natural 3–5 beat conversational back-and-forth"
+    ),
+    CONCISE(
+        label = "Quick & Crisp",
+        shortLabel = "Quick",
+        subtitle = "Short 1–3 sentence snappy replies"
+    )
+}
+
 enum class EmotionMood(
     val label: String,
     val ttsPitch: Float,
     val ttsRateMultiplier: Float
 ) {
-    NEUTRAL("Neutral", 1.0f, 1.0f),
-    WARM("Warm", 1.04f, 0.98f),
-    FLIRTY("Flirty", 1.06f, 0.94f),
-    CLINGY("Clingy ♡", 1.03f, 0.95f),
-    POUTY("Pouty", 0.98f, 0.93f),
-    LAUGHING("Laughing", 1.12f, 1.08f),
-    EMPATHETIC("Empathetic", 0.92f, 0.88f),
-    EXCITED("Excited", 1.10f, 1.10f),
-    SAD("Tender / Sad", 0.88f, 0.85f),
-    CALM("Calm", 0.96f, 0.90f);
+    NEUTRAL("Neutral", 1.0f, 0.98f),
+    WARM("Warm", 1.02f, 0.96f),
+    FLIRTY("Flirty", 1.03f, 0.93f),
+    CLINGY("Clingy ♡", 1.02f, 0.94f),
+    POUTY("Pouty", 0.97f, 0.92f),
+    LAUGHING("Laughing", 1.05f, 1.02f),
+    EMPATHETIC("Empathetic", 0.94f, 0.90f),
+    EXCITED("Excited", 1.04f, 1.03f),
+    SAD("Tender / Sad", 0.92f, 0.88f),
+    CALM("Calm", 0.97f, 0.91f);
 
     companion object {
         fun fromTag(raw: String?): EmotionMood = when (raw?.trim()?.lowercase()) {
@@ -213,7 +236,11 @@ data class ActionStepLog(
     val instruction: String,
     val pointerLabel: String,
     val timestampMs: Long = System.currentTimeMillis(),
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    val anchorText: String = "",
+    val screenSignature: String = "",
+    val repeatCount: Int = 1,
+    val outcomeNote: String = ""
 )
 
 data class ActionGuideState(
@@ -231,7 +258,11 @@ data class ActionGuideState(
     val screenChangesCount: Int = 0,
     val voiceNudgesCount: Int = 0,
     val isPreviewActive: Boolean = false,
-    val history: List<ActionStepLog> = emptyList()
+    val history: List<ActionStepLog> = emptyList(),
+    val lastScreenSignature: String = "",
+    val consecutiveSameScreenChecks: Int = 0,
+    val lastCompletedTaskSummary: String = "",
+    val visitedScreenSignatures: List<String> = emptyList()
 )
 
 data class FrameTelemetry(
@@ -252,7 +283,7 @@ data class FrameTelemetry(
 }
 
 data class AppSettings(
-    val primaryModel: LiveModelOption = LiveModelOption.GEMINI_4_LIVE,
+    val primaryModel: LiveModelOption = LiveModelOption.GEMINI_3_8_LIVE,
     val fallbackModel: LiveModelOption = LiveModelOption.GEMINI_3_8_LIVE,
     val captureMode: CaptureMode = CaptureMode.ON_DEMAND,
     val scrollOverlapPercent: Int = 32,
@@ -262,13 +293,14 @@ data class AppSettings(
     val maxFrameWidth: Int = 1080,
     val voiceOutputEnabled: Boolean = true,
     val isMuted: Boolean = false,
-    val speechRate: Float = 1.05f,
+    val speechRate: Float = 0.97f,
     val privacyShieldActive: Boolean = false,
     val autoBubbleOnLeave: Boolean = true,
     val includeTranscripts: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val companionPersona: CompanionPersona = CompanionPersona.BEST_FRIEND,
     val expressiveVoiceEnabled: Boolean = true,
+    val safetyBlockNone: Boolean = true,
     val customPersonaPrompt: String = "",
     val spokenLanguage: SpokenLanguage = SpokenLanguage.BILINGUAL,
     val live1Voice: LiveVoiceOption = LiveVoiceOption.LEDA,
@@ -282,7 +314,9 @@ data class AppSettings(
     val userNickname: String = "",
     val clingyFlirtyEnabled: Boolean = true,
     val proactiveReachOutEnabled: Boolean = true,
-    val proactiveIntervalSec: Int = 30
+    val proactiveIntervalSec: Int = 30,
+    val responseLengthMode: ResponseLengthMode = ResponseLengthMode.LONG_IMMERSIVE,
+    val echoGuardEnabled: Boolean = true
 )
 
 enum class CompanionMemoryCategory(val label: String, val badge: String) {
@@ -332,7 +366,7 @@ data class ChatMessage(
     val role: MessageRole,
     val content: String,
     val timestampMs: Long = System.currentTimeMillis(),
-    val modelId: String = LiveModelOption.GEMINI_4_LIVE.id,
+    val modelId: String = LiveModelOption.GEMINI_3_8_LIVE.id,
     val isPlaceholder: Boolean = false,
     val wasInterrupted: Boolean = false,
     val frameCountAtTurn: Int = 0
@@ -352,7 +386,7 @@ data class SessionSummary(
 data class LiveSessionSnapshot(
     val activeSessionId: Long? = null,
     val connectionState: SessionConnectionState = SessionConnectionState.DISCONNECTED,
-    val activeModel: LiveModelOption = LiveModelOption.GEMINI_4_LIVE,
+    val activeModel: LiveModelOption = LiveModelOption.GEMINI_3_8_LIVE,
     val activePersona: CompanionPersona = CompanionPersona.BEST_FRIEND,
     val activeLanguage: SpokenLanguage = SpokenLanguage.BILINGUAL,
     val currentMood: EmotionMood = EmotionMood.WARM,
@@ -386,6 +420,7 @@ enum class SinhalaCategory(val label: String, val subtitle: String) {
     BESTIE_FLIRTY("Bestie & Flirty", "Real young Sri Lankan girl casual talk"),
     SCREEN_SINGLISH("Screen Singlish", "English app names + Sinhala grammar"),
     FIX_BROKEN_AI("Fix Broken AI", "Avoid stiff or cut-off AI phrasing"),
+    LONG_FLOW("Long Chat Flow", "Multi-sentence natural Sri Lankan storytelling"),
     CUSTOM("My Phrases", "Custom Sinhala words you taught her")
 }
 

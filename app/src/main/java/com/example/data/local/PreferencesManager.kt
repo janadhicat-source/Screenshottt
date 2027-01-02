@@ -15,6 +15,7 @@ import com.example.data.model.CaptureMode
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveVoiceOption
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.SpokenLanguage
 import com.example.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +43,7 @@ class PreferencesManager(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val COMPANION_PERSONA = stringPreferencesKey("companion_persona")
         val EXPRESSIVE_VOICE = booleanPreferencesKey("expressive_voice")
+        val SAFETY_BLOCK_NONE = booleanPreferencesKey("safety_block_none")
         val CUSTOM_PERSONA_PROMPT = stringPreferencesKey("custom_persona_prompt")
         val SPOKEN_LANGUAGE = stringPreferencesKey("spoken_language")
         val LIVE1_VOICE = stringPreferencesKey("live1_voice")
@@ -58,6 +60,8 @@ class PreferencesManager(private val context: Context) {
         val PROACTIVE_INTERVAL_SEC = intPreferencesKey("proactive_interval_sec")
         val AFFECTION_LEVEL = intPreferencesKey("affection_level")
         val LAST_INTERACTION_MS = stringPreferencesKey("last_interaction_ms")
+        val RESPONSE_LENGTH_MODE = stringPreferencesKey("response_length_mode")
+        val ECHO_GUARD_ENABLED = booleanPreferencesKey("echo_guard_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -66,7 +70,7 @@ class PreferencesManager(private val context: Context) {
         val defaultPrimary = if (hasBuildKey) {
             LiveModelOption.GEMINI_LIVE_1.id
         } else {
-            LiveModelOption.GEMINI_4_LIVE.id
+            LiveModelOption.GEMINI_3_8_LIVE.id
         }
         AppSettings(
             primaryModel = LiveModelOption.fromId(
@@ -85,7 +89,7 @@ class PreferencesManager(private val context: Context) {
             maxFrameWidth = (prefs[Keys.MAX_FRAME_WIDTH] ?: 1080).coerceIn(360, 1080),
             voiceOutputEnabled = prefs[Keys.VOICE_OUTPUT] ?: true,
             isMuted = prefs[Keys.IS_MUTED] ?: false,
-            speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.05f).coerceIn(0.75f, 1.5f),
+            speechRate = (prefs[Keys.SPEECH_RATE] ?: 0.97f).coerceIn(0.75f, 1.5f),
             privacyShieldActive = prefs[Keys.PRIVACY_SHIELD] ?: false,
             autoBubbleOnLeave = prefs[Keys.AUTO_BUBBLE] ?: true,
             includeTranscripts = prefs[Keys.INCLUDE_TRANSCRIPTS] ?: true,
@@ -96,6 +100,7 @@ class PreferencesManager(private val context: Context) {
                 CompanionPersona.valueOf(prefs[Keys.COMPANION_PERSONA] ?: CompanionPersona.BEST_FRIEND.name)
             }.getOrDefault(CompanionPersona.BEST_FRIEND),
             expressiveVoiceEnabled = prefs[Keys.EXPRESSIVE_VOICE] ?: true,
+            safetyBlockNone = prefs[Keys.SAFETY_BLOCK_NONE] ?: true,
             customPersonaPrompt = prefs[Keys.CUSTOM_PERSONA_PROMPT] ?: "",
             spokenLanguage = runCatching {
                 SpokenLanguage.valueOf(prefs[Keys.SPOKEN_LANGUAGE] ?: SpokenLanguage.BILINGUAL.name)
@@ -111,7 +116,11 @@ class PreferencesManager(private val context: Context) {
             userNickname = prefs[Keys.USER_NICKNAME] ?: "",
             clingyFlirtyEnabled = prefs[Keys.CLINGY_FLIRTY_ENABLED] ?: true,
             proactiveReachOutEnabled = prefs[Keys.PROACTIVE_REACH_OUT_ENABLED] ?: true,
-            proactiveIntervalSec = (prefs[Keys.PROACTIVE_INTERVAL_SEC] ?: 30).coerceIn(15, 90)
+            proactiveIntervalSec = (prefs[Keys.PROACTIVE_INTERVAL_SEC] ?: 30).coerceIn(15, 90),
+            responseLengthMode = runCatching {
+                ResponseLengthMode.valueOf(prefs[Keys.RESPONSE_LENGTH_MODE] ?: ResponseLengthMode.LONG_IMMERSIVE.name)
+            }.getOrDefault(ResponseLengthMode.LONG_IMMERSIVE),
+            echoGuardEnabled = prefs[Keys.ECHO_GUARD_ENABLED] ?: true
         )
     }
 
@@ -196,6 +205,10 @@ class PreferencesManager(private val context: Context) {
         context.dataStore.edit { it[Keys.EXPRESSIVE_VOICE] = enabled }
     }
 
+    suspend fun setSafetyBlockNone(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SAFETY_BLOCK_NONE] = enabled }
+    }
+
     suspend fun setSpokenLanguage(language: SpokenLanguage) {
         context.dataStore.edit { it[Keys.SPOKEN_LANGUAGE] = language.name }
     }
@@ -261,5 +274,13 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun recordInteraction(timestampMs: Long = System.currentTimeMillis()) {
         context.dataStore.edit { it[Keys.LAST_INTERACTION_MS] = timestampMs.toString() }
+    }
+
+    suspend fun setResponseLengthMode(mode: ResponseLengthMode) {
+        context.dataStore.edit { it[Keys.RESPONSE_LENGTH_MODE] = mode.name }
+    }
+
+    suspend fun setEchoGuardEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ECHO_GUARD_ENABLED] = enabled }
     }
 }

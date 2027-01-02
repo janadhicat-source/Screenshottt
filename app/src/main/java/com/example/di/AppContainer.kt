@@ -29,7 +29,7 @@ class AppContainer(context: Context) {
     }
 
     val pcmAudioPlayer: PcmAudioPlayer by lazy {
-        PcmAudioPlayer()
+        PcmAudioPlayer(appContext)
     }
 
     val liveMicStreamer: LiveMicStreamer by lazy {
@@ -61,6 +61,7 @@ class AppContainer(context: Context) {
             aiRepository = aiRepository,
             voiceEngine = voiceOutputEngine,
             micStreamer = liveMicStreamer,
+            pcmPlayer = pcmAudioPlayer,
             sessionRepository = sessionRepository,
             preferencesManager = preferencesManager
         )

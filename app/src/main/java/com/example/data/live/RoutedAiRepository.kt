@@ -3,6 +3,7 @@ package com.example.data.live
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveVoiceOption
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.SpokenLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +12,7 @@ import kotlinx.coroutines.flow.merge
 /**
  * Routes Live WebSocket sessions cleanly between:
  * - Direct Gemini Developer API WebSocket (`gemini-live-1` free-tier key mode)
- * - Firebase AI Logic Live API (`gemini-4-live`, `gemini-3.8-live` keyless App Check mode)
+ * - Firebase AI Logic Live API (`gemini-3.8-live` keyless App Check mode)
  */
 class RoutedAiRepository(
     private val firebaseRepo: FirebaseLiveSessionRepository,
@@ -38,7 +39,9 @@ class RoutedAiRepository(
         voiceOption: LiveVoiceOption,
         apiKeyOverride: String,
         companionContextPrompt: String,
-        sinhalaTrainingPrompt: String
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean,
+        responseLengthMode: ResponseLengthMode
     ): Result<String> {
         val target: AiRepository = if (model.requiresDirectApiKey) {
             directLiveRepo
@@ -60,7 +63,9 @@ class RoutedAiRepository(
             voiceOption = voiceOption,
             apiKeyOverride = apiKeyOverride,
             companionContextPrompt = companionContextPrompt,
-            sinhalaTrainingPrompt = sinhalaTrainingPrompt
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+            safetyBlockNone = safetyBlockNone,
+            responseLengthMode = responseLengthMode
         )
     }
 

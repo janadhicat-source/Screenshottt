@@ -225,6 +225,8 @@ private fun ScreenPulseRoot(
         hasAudioPermission = granted
         if (granted) {
             viewModel.startMic()
+        } else {
+            viewModel.showStatusNotice("Microphone permission denied. Allow Microphone in App Info to use live voice.")
         }
     }
 
@@ -508,6 +510,9 @@ private fun ScreenPulseRoot(
                             onSetThemeMode = viewModel::setThemeMode,
                             onSwitchPersona = viewModel::switchPersona,
                             onSetExpressiveVoice = viewModel::setExpressiveVoiceEnabled,
+                            onSetSafetyBlockNone = viewModel::setSafetyBlockNone,
+                            onSetResponseLengthMode = viewModel::setResponseLengthMode,
+                            onSetEchoGuard = viewModel::setEchoGuardEnabled,
                             onToggleClingyFlirty = viewModel::setClingyFlirtyEnabled,
                             onToggleProactiveReachOut = viewModel::setProactiveReachOutEnabled,
                             onSetProactiveIntervalSec = viewModel::setProactiveIntervalSec,

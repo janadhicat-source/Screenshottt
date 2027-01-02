@@ -20,6 +20,7 @@ import com.example.data.model.LiveSessionSnapshot
 import com.example.data.model.LiveVoiceOption
 import com.example.data.model.MessageRole
 import com.example.data.model.PointerShape
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.ScreenPointerTarget
 import com.example.data.model.SessionConnectionState
 import com.example.data.model.SinhalaPhraseEntry
@@ -44,7 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Stateful orchestrator for the real-time Gemini Live WebSocket session:
- * - Bridges FirebaseLiveSessionRepository (`gemini-4-live` / `gemini-3.8-live` native audio)
+ * - Bridges FirebaseLiveSessionRepository (`gemini-3.8-live` native audio) & DirectGeminiLiveRepository (`gemini-live-1`)
  * - Executes Gemini Live Tool Calls (`scroll_screen`, `swipe_screen`, `tap_screen`, `press_back`,
  *   `start_read_all`, `stop_read_all`, `capture_fresh_screenshot`, `set_companion_mood`)
  * - Handles compound typed gestures ("scroll down and read the top reply") deterministically in 1 turn
@@ -55,6 +56,7 @@ class LiveSessionManager(
     private val aiRepository: AiRepository,
     private val voiceEngine: VoiceOutputEngine,
     private val micStreamer: LiveMicStreamer,
+    private val pcmPlayer: PcmAudioPlayer,
     private val sessionRepository: SessionRepository,
     private val preferencesManager: PreferencesManager
 ) {
@@ -183,6 +185,12 @@ class LiveSessionManager(
         }
 
         scope.launch {
+            pcmPlayer.warnings.collect { warning ->
+                _snapshot.update { it.copy(statusNotice = warning) }
+            }
+        }
+
+        scope.launch {
             ScreenControlBridge.accessibilityConnected.collect { connected ->
                 _snapshot.update { it.copy(accessibilityConnected = connected) }
             }
@@ -207,13 +215,13 @@ class LiveSessionManager(
                 if (isStopTaskCommand(currentHeard)) {
                     stopActionTask(announce = true)
                     stopAutoRead(announce = false)
-                    interruptCurrentTurn(recordInterruption = true)
+                    interruptCurrentTurnSync(recordInterruption = true)
                     flushUserTranscript()
                     return
                 }
                 if (isStopCommand(currentHeard)) {
                     stopAutoRead(announce = false)
-                    interruptCurrentTurn(recordInterruption = true)
+                    interruptCurrentTurnSync(recordInterruption = true)
                     flushUserTranscript()
                     return
                 }
@@ -245,6 +253,8 @@ class LiveSessionManager(
 
             is LiveServerEvent.TurnComplete -> {
                 flushUserTranscript()
+                val turnAudioBytes = pcmPlayer.currentTurnAudioBytes()
+                pcmPlayer.resetTurnAudioCounter()
                 val finalReply = assistantDraftBuffer.toString().trim()
                 assistantDraftBuffer.clear()
                 val displayReply = finalReply.replace(END_MARKER, "").trim()
@@ -264,17 +274,29 @@ class LiveSessionManager(
                         )
                     )
                 }
+                var audioNotice: String? = null
+                val voiceEnabledNow = _settings.value.voiceOutputEnabled && !_settings.value.isMuted
+                if (voiceEnabledNow && displayReply.isNotBlank()) {
+                    if (turnAudioBytes == 0L) {
+                        audioNotice = "Live turn returned text without audio — playing backup voice."
+                        voiceEngine.speak(displayReply)
+                    } else if (pcmPlayer.isMediaVolumeZero()) {
+                        audioNotice = "Media volume is 0 — turn up Media volume to hear her voice."
+                    }
+                }
                 _snapshot.update {
                     it.copy(
                         isGenerating = false,
                         streamingDraft = "",
-                        lastAssistantReply = displayReply.ifBlank { it.lastAssistantReply }
+                        lastAssistantReply = displayReply.ifBlank { it.lastAssistantReply },
+                        statusNotice = audioNotice ?: it.statusNotice
                     )
                 }
                 pendingTurnComplete?.complete(finalReply)
             }
 
             is LiveServerEvent.Interrupted -> {
+                pcmPlayer.resetTurnAudioCounter()
                 savePartialAssistantAsInterrupted()
                 pendingTurnComplete?.cancel()
                 _snapshot.update {
@@ -629,6 +651,7 @@ class LiveSessionManager(
                     val now = System.currentTimeMillis()
                     lastActionNudgeAtMs = now
                     val anchors = ScreenControlBridge.latestUiAnchors
+                    val currentScreenSig = LivePromptBuilder.buildScreenSignature(anchors)
 
                     var resolvedPointer: ScreenPointerTarget? = null
                     _snapshot.update { snap ->
@@ -640,29 +663,77 @@ class LiveSessionManager(
                             stepNumber = candidateStep,
                             fallbackInstruction = guide.currentInstruction
                         )
-                        val isSameSpot = guide.activePointer != null &&
-                            kotlin.math.abs(guide.activePointer.xPercent - pointer.xPercent) < 4f &&
-                            kotlin.math.abs(guide.activePointer.yPercent - pointer.yPercent) < 4f &&
-                            pointer.stepInstruction.equals(guide.currentInstruction, ignoreCase = true)
+                        val normAnchor = pointer.anchorText.trim().lowercase()
+                        val lastEntry = guide.history.lastOrNull()
+                        val sameScreenAsLast = lastEntry != null && (
+                            (currentScreenSig.isNotBlank() && lastEntry.screenSignature == currentScreenSig) ||
+                                (currentScreenSig.isBlank() && lastEntry.screenSignature.isBlank())
+                            )
+                        val isSameAsLast = lastEntry != null && sameScreenAsLast && (
+                            (normAnchor.isNotBlank() && lastEntry.anchorText.trim().lowercase() == normAnchor) ||
+                                (
+                                    guide.activePointer != null &&
+                                        kotlin.math.abs(guide.activePointer.xPercent - pointer.xPercent) < 4f &&
+                                        kotlin.math.abs(guide.activePointer.yPercent - pointer.yPercent) < 4f &&
+                                        (
+                                            pointer.label.equals(guide.activePointer.label, ignoreCase = true) ||
+                                                pointer.stepInstruction.equals(guide.currentInstruction, ignoreCase = true)
+                                            )
+                                    )
+                            )
 
-                        val finalStepNum = if (isSameSpot && guide.stepCount > 0) {
-                            guide.stepCount
+                        val matchedEarlierCompleted = !isSameAsLast && normAnchor.isNotBlank() &&
+                            guide.history.dropLast(1).any { prev ->
+                                prev.completed &&
+                                    prev.anchorText.trim().lowercase() == normAnchor &&
+                                    (currentScreenSig.isBlank() || prev.screenSignature == currentScreenSig)
+                            }
+
+                        val finalStepNum = if (isSameAsLast && lastEntry != null) {
+                            lastEntry.stepNumber
                         } else {
                             candidateStep
                         }
                         val finalPointer = pointer.copy(stepNumber = finalStepNum, updatedAtMs = now)
                         resolvedPointer = finalPointer
 
-                        val updatedHistory = if (finalPointer.stepInstruction.isNotBlank() && !isSameSpot) {
-                            (guide.history + ActionStepLog(
-                                stepNumber = finalStepNum,
-                                instruction = finalPointer.stepInstruction,
-                                pointerLabel = finalPointer.label,
-                                timestampMs = now,
-                                completed = false
-                            )).takeLast(20)
+                        val updatedHistory = when {
+                            isSameAsLast && lastEntry != null -> {
+                                guide.history.dropLast(1) + lastEntry.copy(
+                                    instruction = finalPointer.stepInstruction.ifBlank { lastEntry.instruction },
+                                    pointerLabel = finalPointer.label.ifBlank { lastEntry.pointerLabel },
+                                    anchorText = finalPointer.anchorText.ifBlank { lastEntry.anchorText },
+                                    timestampMs = now,
+                                    repeatCount = lastEntry.repeatCount + 1,
+                                    outcomeNote = "Still active after ${lastEntry.repeatCount + 1} prompts"
+                                )
+                            }
+                            finalPointer.stepInstruction.isNotBlank() || finalPointer.label.isNotBlank() -> {
+                                val closedPrior = guide.history.map { prev ->
+                                    if (!prev.completed) prev.copy(completed = true) else prev
+                                }
+                                (closedPrior + ActionStepLog(
+                                    stepNumber = finalStepNum,
+                                    instruction = finalPointer.stepInstruction.ifBlank { finalPointer.label },
+                                    pointerLabel = finalPointer.label,
+                                    timestampMs = now,
+                                    completed = false,
+                                    anchorText = finalPointer.anchorText,
+                                    screenSignature = currentScreenSig,
+                                    repeatCount = 1,
+                                    outcomeNote = if (matchedEarlierCompleted) "Re-targeted earlier anchor — check alternate path" else ""
+                                )).takeLast(20)
+                            }
+                            else -> guide.history
+                        }
+
+                        val updatedVisited = if (
+                            currentScreenSig.isNotBlank() &&
+                            guide.visitedScreenSignatures.lastOrNull() != currentScreenSig
+                        ) {
+                            (guide.visitedScreenSignatures + currentScreenSig).takeLast(12)
                         } else {
-                            guide.history
+                            guide.visitedScreenSignatures
                         }
 
                         val snapTag = if (finalPointer.snappedToBounds) "◎ Snapped: " else "Guiding: "
@@ -674,7 +745,9 @@ class LiveSessionManager(
                                 },
                                 stepCount = finalStepNum,
                                 isPreviewActive = false,
-                                history = updatedHistory
+                                history = updatedHistory,
+                                lastScreenSignature = currentScreenSig.ifBlank { guide.lastScreenSignature },
+                                visitedScreenSignatures = updatedVisited
                             ),
                             statusNotice = "$snapTag${finalPointer.label}"
                         )
@@ -828,7 +901,8 @@ class LiveSessionManager(
             affectionLevel = affection,
             clingyFlirtyEnabled = prefs.clingyFlirtyEnabled,
             memories = memories,
-            recentMessages = recentMsgs
+            recentMessages = recentMsgs,
+            lastCompletedTaskSummary = _snapshot.value.actionGuide.lastCompletedTaskSummary
         )
         val sinhalaTrainingPrompt = if (prefs.spokenLanguage != SpokenLanguage.ENGLISH) {
             SinhalaSpokenDatabase.buildSinhalaTrainingPrompt(
@@ -864,17 +938,23 @@ class LiveSessionManager(
             voiceOption = prefs.live1Voice,
             apiKeyOverride = prefs.geminiApiKey,
             companionContextPrompt = companionContext,
-            sinhalaTrainingPrompt = sinhalaTrainingPrompt
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+            safetyBlockNone = prefs.safetyBlockNone,
+            responseLengthMode = prefs.responseLengthMode
         )
         val resumeToken = result.getOrElse { err ->
             val errMsg = err.message.orEmpty()
-            val isConfigOrAuth = errMsg.contains("app check", ignoreCase = true) ||
-                errMsg.contains("google-services.json", ignoreCase = true) ||
-                errMsg.contains("api key", ignoreCase = true) ||
+            val isFirebaseConfigError = errMsg.contains("app check", ignoreCase = true) ||
+                errMsg.contains("google-services.json", ignoreCase = true)
+            val isDirectKeyFailure = errMsg.contains("api key", ignoreCase = true) ||
                 errMsg.contains("GEMINI_API_KEY", ignoreCase = true) ||
                 errMsg.contains("403") ||
                 errMsg.contains("401")
-            if (!isConfigOrAuth && !useFallback && prefs.fallbackModel != prefs.primaryModel) {
+            val canFallbackToKeylessFirebase = !useFallback &&
+                prefs.fallbackModel != prefs.primaryModel &&
+                !isFirebaseConfigError &&
+                (!isDirectKeyFailure || (prefs.primaryModel.requiresDirectApiKey && !prefs.fallbackModel.requiresDirectApiKey))
+            if (canFallbackToKeylessFirebase) {
                 return ensureConnected(useFallback = true, forceReconnect = forceReconnect)
             }
             _snapshot.update {
@@ -994,8 +1074,8 @@ class LiveSessionManager(
                 // 5. Stop any ongoing Read-All loop when user sends a fresh question
                 stopAutoRead(announce = false)
 
-                // 6. Instant barge-in flush before starting the new turn
-                interruptCurrentTurn(recordInterruption = true)
+                // 6. Instant synchronous barge-in flush before starting the new turn
+                interruptCurrentTurnSync(recordInterruption = true)
 
                 // 7. Reconnect Live WebSocket cleanly if persona shifted mid-session so systemInstruction updates
                 val shouldRefreshSocket = switchedPersona != null &&
@@ -1176,14 +1256,31 @@ class LiveSessionManager(
                         companionName = prefsNow.companionName,
                         userNickname = prefsNow.userNickname,
                         turnIndex = currentTurn,
-                        recentAssistantReplies = recentAssistantReplies.toList()
+                        recentAssistantReplies = recentAssistantReplies.toList(),
+                        responseLengthMode = prefsNow.responseLengthMode
                     )
                     if (personaCue.isNotEmpty()) {
                         append(personaCue)
                     }
                     val guide = _snapshot.value.actionGuide
                     if (guide.status == ActionTaskStatus.GUIDING) {
-                        append("[ACTIVE ACTION TASK: '${guide.goal}'. Step #${guide.stepCount}. Stay locked on this goal until visually complete. Call show_screen_pointer with anchor_text and bounds on the target element and answer warmly.] ")
+                        val liveSig = capturedFrame?.uiAnchors?.let { LivePromptBuilder.buildScreenSignature(it) }.orEmpty()
+                            .ifBlank { guide.lastScreenSignature }
+                        val sigChanged = liveSig.isNotBlank() && guide.lastScreenSignature.isNotBlank() && liveSig != guide.lastScreenSignature
+                        val ledger = LivePromptBuilder.buildActionGuideMemoryPrompt(
+                            goal = guide.goal,
+                            stepCount = guide.stepCount,
+                            history = guide.history,
+                            screenChanged = if (capturedFrame != null && guide.lastScreenSignature.isNotBlank()) sigChanged else null,
+                            consecutiveSameScreenChecks = if (sigChanged) 0 else guide.consecutiveSameScreenChecks,
+                            isRevisitedScreen = sigChanged && liveSig in guide.visitedScreenSignatures.dropLast(1),
+                            currentScreenSignature = liveSig,
+                            companionName = prefsNow.companionName,
+                            userNickname = prefsNow.userNickname,
+                            clingyFlirtyEnabled = prefsNow.clingyFlirtyEnabled
+                        )
+                        append(ledger).append(' ')
+                        append("Call show_screen_pointer with matching anchor_text and bounds on the NEXT uncompleted target element and answer warmly in character. ")
                         lastActionNudgeAtMs = System.currentTimeMillis()
                     }
                     if (switchedPersona != null) {
@@ -1354,13 +1451,13 @@ class LiveSessionManager(
                     pendingTurnComplete = turnDeferred
                     aiRepository.sendSnapshotAndTextTurn(frame.jpegBytes, prompt)
 
-                    val reply = withTimeoutOrNull(45_000L) {
+                    val reply = withTimeoutOrNull(95_000L) {
                         turnDeferred.await()
                     }.orEmpty()
                     pendingTurnComplete = null
 
                     var waitMs = 0L
-                    while ((_snapshot.value.isSpeaking || _snapshot.value.isGenerating) && waitMs < 40_000L) {
+                    while ((_snapshot.value.isSpeaking || _snapshot.value.isGenerating) && waitMs < 95_000L) {
                         delay(150L)
                         waitMs += 150L
                     }
@@ -1571,7 +1668,11 @@ class LiveSessionManager(
                             screenChangesCount = 0,
                             voiceNudgesCount = 0,
                             isPreviewActive = false,
-                            history = emptyList()
+                            history = emptyList(),
+                            lastScreenSignature = "",
+                            consecutiveSameScreenChecks = 0,
+                            lastCompletedTaskSummary = snap.actionGuide.lastCompletedTaskSummary,
+                            visitedScreenSignatures = emptyList()
                         ),
                         statusNotice = "Action Task locked: $cleanGoal"
                     )
@@ -1619,10 +1720,32 @@ class LiveSessionManager(
                         ?.takeIf { it.isNotEmpty() }
                         ?.let { com.example.service.ScreenGridAnnotator.formatAnchorsForPrompt(it) }
                         .orEmpty()
+                    val kickoffSig = kickoffFrame?.uiAnchors?.let { LivePromptBuilder.buildScreenSignature(it) }.orEmpty()
+                    if (kickoffSig.isNotBlank()) {
+                        _snapshot.update { s ->
+                            s.copy(
+                                actionGuide = s.actionGuide.copy(
+                                    lastScreenSignature = kickoffSig,
+                                    visitedScreenSignatures = listOf(kickoffSig)
+                                )
+                            )
+                        }
+                    }
+                    val kickoffLedger = LivePromptBuilder.buildActionGuideMemoryPrompt(
+                        goal = cleanGoal,
+                        stepCount = 0,
+                        history = emptyList(),
+                        screenChanged = null,
+                        consecutiveSameScreenChecks = 0,
+                        currentScreenSignature = kickoffSig,
+                        companionName = prefs.companionName,
+                        userNickname = prefs.userNickname,
+                        clingyFlirtyEnabled = prefs.clingyFlirtyEnabled
+                    )
                     val kickoffPrompt = buildString {
                         append("[ACTION GUIDE - TASK STARTED] ")
                         append(personaCue)
-                        append("User Goal: \"$cleanGoal\". ")
+                        append(kickoffLedger).append('\n')
                         append(langCue)
                         append("You MUST stay locked on this task and guide the user step-by-step until it is visibly finished on screen. ")
                         if (kickoffFrame == null) {
@@ -1685,34 +1808,59 @@ class LiveSessionManager(
                             val newFrame = outcome.frame
                             val prevFrame = lastActionCheckedFrame
                             val diff = prevFrame?.meanLuminanceDiff(newFrame) ?: 255f
-                            val screenChanged = prevFrame == null || diff >= ACTION_SCREEN_CHANGE_THRESHOLD
+                            val prevSig = _snapshot.value.actionGuide.lastScreenSignature
+                            val newSig = LivePromptBuilder.buildScreenSignature(newFrame.uiAnchors)
+                            val anchorSigChanged = prevSig.isNotBlank() && newSig.isNotBlank() && newSig != prevSig
+                            val screenChanged = prevFrame == null || diff >= ACTION_SCREEN_CHANGE_THRESHOLD || anchorSigChanged
 
-                            _snapshot.update { s ->
-                                s.copy(
-                                    actionGuide = s.actionGuide.copy(
-                                        screenChecksCount = s.actionGuide.screenChecksCount + 1
+                            if (!screenChanged) {
+                                _snapshot.update { s ->
+                                    s.copy(
+                                        actionGuide = s.actionGuide.copy(
+                                            screenChecksCount = s.actionGuide.screenChecksCount + 1,
+                                            consecutiveSameScreenChecks = s.actionGuide.consecutiveSameScreenChecks + 1
+                                        )
                                     )
-                                )
-                            }
-
-                            if (screenChanged) {
+                                }
+                            } else {
                                 lastActionCheckedFrame = newFrame
                                 lastActionNudgeAtMs = System.currentTimeMillis()
                                 recordFrameTelemetryOnly(newFrame, sessionId)
 
+                                val prevVisited = _snapshot.value.actionGuide.visitedScreenSignatures
+                                val isRevisited = newSig.isNotBlank() && newSig in prevVisited.dropLast(1)
+
                                 _snapshot.update { s ->
+                                    val guide = s.actionGuide
+                                    val advancedHistory = guide.history.mapIndexed { idx, step ->
+                                        if (idx == guide.history.lastIndex && !step.completed) {
+                                            step.copy(completed = true, outcomeNote = "Screen advanced")
+                                        } else {
+                                            step
+                                        }
+                                    }
+                                    val updatedVisited = if (newSig.isNotBlank() && guide.visitedScreenSignatures.lastOrNull() != newSig) {
+                                        (guide.visitedScreenSignatures + newSig).takeLast(12)
+                                    } else {
+                                        guide.visitedScreenSignatures
+                                    }
                                     s.copy(
                                         isGenerating = true,
                                         streamingDraft = "",
-                                        actionGuide = s.actionGuide.copy(
-                                            screenChangesCount = s.actionGuide.screenChangesCount + 1,
+                                        actionGuide = guide.copy(
+                                            screenChecksCount = guide.screenChecksCount + 1,
+                                            screenChangesCount = guide.screenChangesCount + 1,
                                             secondsUntilNextCheck = currentPrefs.actionCheckIntervalSec,
-                                            secondsUntilNextNudge = currentPrefs.actionNudgeIntervalSec
+                                            secondsUntilNextNudge = currentPrefs.actionNudgeIntervalSec,
+                                            history = advancedHistory,
+                                            lastScreenSignature = newSig.ifBlank { guide.lastScreenSignature },
+                                            consecutiveSameScreenChecks = 0,
+                                            visitedScreenSignatures = updatedVisited
                                         )
                                     )
                                 }
 
-                                val activeStep = _snapshot.value.actionGuide.currentInstruction
+                                val updatedGuide = _snapshot.value.actionGuide
                                 val updateAnchors = newFrame.uiAnchors
                                     .takeIf { it.isNotEmpty() }
                                     ?.let { "\n${com.example.service.ScreenGridAnnotator.formatAnchorsForPrompt(it)}\n" }
@@ -1724,10 +1872,21 @@ class LiveSessionManager(
                                     companionName = currentPrefs.companionName,
                                     userNickname = currentPrefs.userNickname
                                 )
-                                val updatePrompt = "[ACTION GUIDE - 5s SCREEN UPDATED] ${personaCue}Goal: \"$cleanGoal\". " +
-                                    "Previous step: \"$activeStep\". The user's screen just changed! $updateAnchors" +
+                                val ledger = LivePromptBuilder.buildActionGuideMemoryPrompt(
+                                    goal = cleanGoal,
+                                    stepCount = updatedGuide.stepCount,
+                                    history = updatedGuide.history,
+                                    screenChanged = true,
+                                    consecutiveSameScreenChecks = 0,
+                                    isRevisitedScreen = isRevisited,
+                                    currentScreenSignature = newSig,
+                                    companionName = currentPrefs.companionName,
+                                    userNickname = currentPrefs.userNickname,
+                                    clingyFlirtyEnabled = currentPrefs.clingyFlirtyEnabled
+                                )
+                                val updatePrompt = "[ACTION GUIDE - 5s SCREEN UPDATED] ${personaCue}\n$ledger$updateAnchors" +
                                     "Look closely at this new screenshot: if \"$cleanGoal\" is now completely achieved on screen, call complete_action_task and clear_screen_pointer and celebrate warmly. " +
-                                    "Otherwise, call show_screen_pointer with matching anchor_text and bounds on the NEXT exact element to press and tell the user in 1-2 short natural spoken sentences what to do next."
+                                    "Otherwise, DO NOT repeat any ✓ DONE step — call show_screen_pointer with matching anchor_text and bounds on the NEXT brand-new element to press and tell the user in 1-2 short natural spoken sentences what to do next."
 
                                 aiRepository.sendSnapshotAndTextTurn(newFrame.jpegBytes, updatePrompt)
                                 continue
@@ -1760,7 +1919,9 @@ class LiveSessionManager(
                             )
                         }
 
-                        val activeStep = _snapshot.value.actionGuide.currentInstruction
+                        val guideNow = _snapshot.value.actionGuide
+                        val nudgeSig = frame?.uiAnchors?.let { LivePromptBuilder.buildScreenSignature(it) }.orEmpty()
+                            .ifBlank { guideNow.lastScreenSignature }
                         val nudgeAnchors = frame?.uiAnchors
                             ?.takeIf { it.isNotEmpty() }
                             ?.let { "\n${com.example.service.ScreenGridAnnotator.formatAnchorsForPrompt(it)}\n" }
@@ -1772,10 +1933,20 @@ class LiveSessionManager(
                             companionName = currentPrefs.companionName,
                             userNickname = currentPrefs.userNickname
                         )
-                        val nudgePrompt = "[ACTION GUIDE - 10s VOICE REMINDER #$nextNudgeNum] ${personaCue}Goal: \"$cleanGoal\". " +
-                            "The screen still looks the same since your last guidance (\"$activeStep\"). $nudgeAnchors" +
+                        val nudgeLedger = LivePromptBuilder.buildActionGuideMemoryPrompt(
+                            goal = cleanGoal,
+                            stepCount = guideNow.stepCount,
+                            history = guideNow.history,
+                            screenChanged = false,
+                            consecutiveSameScreenChecks = guideNow.consecutiveSameScreenChecks.coerceAtLeast(nextNudgeNum),
+                            currentScreenSignature = nudgeSig,
+                            companionName = currentPrefs.companionName,
+                            userNickname = currentPrefs.userNickname,
+                            clingyFlirtyEnabled = currentPrefs.clingyFlirtyEnabled
+                        )
+                        val nudgePrompt = "[ACTION GUIDE - 10s VOICE REMINDER #$nextNudgeNum] ${personaCue}\n$nudgeLedger$nudgeAnchors" +
                             "Check the current screenshot: if the goal is already visibly done, call complete_action_task. " +
-                            "Otherwise, playfully and warmly tease or encourage the user in 1-2 short spoken sentences reminding them what to tap right now, and call show_screen_pointer with matching anchor_text to keep or refine the spotlight marker."
+                            "Otherwise, DO NOT repeat the exact same sentence — playfully guide them from a fresh angle in 1-2 natural spoken sentences (suggest scrolling, Back, or a different visible anchor if stuck), and call show_screen_pointer with matching anchor_text to keep or refine the spotlight marker."
 
                         if (frame != null) {
                             aiRepository.sendSnapshotAndTextTurn(frame.jpegBytes, nudgePrompt)
@@ -1806,9 +1977,11 @@ class LiveSessionManager(
         actionGuideJob = null
         previewPointerJob?.cancel()
         lastActionCheckedFrame = null
+        val completedGoal = _snapshot.value.actionGuide.goal.trim()
+        val taskMemo = if (completedGoal.isNotBlank()) "$completedGoal — $summary" else summary
         _snapshot.update { snap ->
-            val updatedHistory = snap.actionGuide.history.mapIndexed { idx, item ->
-                if (idx == snap.actionGuide.history.lastIndex) item.copy(completed = true) else item
+            val updatedHistory = snap.actionGuide.history.map { item ->
+                if (!item.completed) item.copy(completed = true, outcomeNote = item.outcomeNote.ifBlank { "Completed" }) else item
             }
             snap.copy(
                 actionGuide = snap.actionGuide.copy(
@@ -1816,10 +1989,23 @@ class LiveSessionManager(
                     currentInstruction = summary,
                     activePointer = null,
                     isPreviewActive = false,
-                    history = updatedHistory
+                    history = updatedHistory,
+                    consecutiveSameScreenChecks = 0,
+                    lastCompletedTaskSummary = taskMemo
                 ),
                 statusNotice = "Completed: $summary"
             )
+        }
+        if (completedGoal.isNotBlank()) {
+            scope.launch {
+                runCatching {
+                    sessionRepository.saveCompanionMemory(
+                        CompanionMemoryCategory.USER_FACT,
+                        "Completed guided phone task together: $taskMemo",
+                        3
+                    )
+                }
+            }
         }
     }
 
@@ -2165,7 +2351,7 @@ class LiveSessionManager(
             _snapshot.update {
                 it.copy(
                     statusNotice = if (enabled) {
-                        "Expressive emotional voice enabled."
+                        "Expressive emotional voice acting enabled."
                     } else {
                         "Neutral voice tone enabled."
                     }
@@ -2173,6 +2359,53 @@ class LiveSessionManager(
             }
             if (wasConnected) {
                 reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
+            }
+        }
+    }
+
+    fun setSafetyBlockNone(enabled: Boolean) {
+        scope.launch {
+            preferencesManager.setSafetyBlockNone(enabled)
+            val wasConnected = _snapshot.value.connectionState == SessionConnectionState.CONNECTED && aiRepository.isConnected
+            _snapshot.update {
+                it.copy(
+                    statusNotice = if (enabled) {
+                        "Safety filters: BLOCK_NONE · all themes allowed."
+                    } else {
+                        "Standard safety filters restored."
+                    }
+                )
+            }
+            if (wasConnected) {
+                reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
+            }
+        }
+    }
+
+    fun setResponseLengthMode(mode: ResponseLengthMode) {
+        scope.launch {
+            preferencesManager.setResponseLengthMode(mode)
+            val wasConnected = _snapshot.value.connectionState == SessionConnectionState.CONNECTED && aiRepository.isConnected
+            _snapshot.update {
+                it.copy(statusNotice = "Reply depth: ${mode.label}")
+            }
+            if (wasConnected) {
+                reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
+            }
+        }
+    }
+
+    fun setEchoGuardEnabled(enabled: Boolean) {
+        scope.launch {
+            preferencesManager.setEchoGuardEnabled(enabled)
+            _snapshot.update {
+                it.copy(
+                    statusNotice = if (enabled) {
+                        "Echo-Guard mic protection enabled (prevents speaker self-cutoffs)."
+                    } else {
+                        "Echo-Guard disabled (use headphones for cleanest hands-free barge-in)."
+                    }
+                )
             }
         }
     }
@@ -2198,10 +2431,10 @@ class LiveSessionManager(
             preferencesManager.setLive1Voice(voice)
             val wasConnected = _snapshot.value.connectionState == SessionConnectionState.CONNECTED && aiRepository.isConnected
             _snapshot.update {
-                it.copy(statusNotice = "Gemini Live 1 voice: ${voice.voiceId} (${voice.subtitle}).")
+                it.copy(statusNotice = "Live voice set to ${voice.voiceId} (${voice.subtitle}).")
             }
-            if (wasConnected && _snapshot.value.activeModel == LiveModelOption.GEMINI_LIVE_1) {
-                reconnectWithResumption(useFallbackModel = false)
+            if (wasConnected) {
+                reconnectWithResumption(useFallbackModel = _snapshot.value.isUsingFallback)
             }
         }
     }
@@ -2242,8 +2475,20 @@ class LiveSessionManager(
 
     fun startMic() {
         scope.launch {
+            // Ensure speaker playback is unmuted whenever the user starts live voice chat.
+            if (_settings.value.isMuted) {
+                preferencesManager.setMuted(false)
+            }
+            if (!_settings.value.voiceOutputEnabled) {
+                preferencesManager.setVoiceOutputEnabled(true)
+            }
+            aiRepository.setAudioMuted(false)
+
             val connected = runCatching { ensureConnected(useFallback = _snapshot.value.isUsingFallback) }
-            if (connected.isFailure) return@launch
+            if (connected.isFailure) {
+                _snapshot.update { it.copy(isMicActive = false) }
+                return@launch
+            }
 
             val started = micStreamer.start(
                 scope = scope,
@@ -2257,12 +2502,20 @@ class LiveSessionManager(
                             statusNotice = err
                         )
                     }
-                }
+                },
+                isPlaybackActive = { pcmPlayer.isPlaying.value || _snapshot.value.isSpeaking },
+                isEchoGuardEnabled = { _settings.value.echoGuardEnabled }
             )
+            val notice = when {
+                !started -> _snapshot.value.statusNotice
+                pcmPlayer.isMediaVolumeZero() ->
+                    "Live mic active — turn up Media volume to hear her voice."
+                else -> "Live mic active — speak naturally."
+            }
             _snapshot.update {
                 it.copy(
                     isMicActive = started,
-                    statusNotice = if (started) "Live mic active — speak naturally." else it.statusNotice
+                    statusNotice = notice
                 )
             }
         }
@@ -2275,9 +2528,30 @@ class LiveSessionManager(
         }
     }
 
+    private suspend fun interruptCurrentTurnSync(recordInterruption: Boolean = false) {
+        val wasActive = _snapshot.value.isGenerating || _snapshot.value.isSpeaking
+        voiceEngine.stop()
+        aiRepository.interrupt()
+        pcmPlayer.resetTurnAudioCounter()
+        if (recordInterruption) {
+            savePartialAssistantAsInterrupted()
+        } else {
+            assistantDraftBuffer.clear()
+        }
+        _snapshot.update {
+            it.copy(
+                isGenerating = false,
+                isSpeaking = false,
+                streamingDraft = "",
+                statusNotice = if (wasActive) "Response interrupted (barge-in)." else it.statusNotice
+            )
+        }
+    }
+
     fun interruptCurrentTurn(recordInterruption: Boolean = false) {
         val wasActive = _snapshot.value.isGenerating || _snapshot.value.isSpeaking
         voiceEngine.stop()
+        pcmPlayer.resetTurnAudioCounter()
         scope.launch {
             aiRepository.interrupt()
             if (recordInterruption) {
@@ -2319,11 +2593,7 @@ class LiveSessionManager(
             }.onSuccess {
                 val activeModel = _snapshot.value.activeModel
                 val activePersona = _snapshot.value.activePersona
-                val voiceName = if (activeModel == LiveModelOption.GEMINI_LIVE_1) {
-                    _settings.value.live1Voice.voiceId
-                } else {
-                    activeModel.defaultVoice
-                }
+                val voiceName = _settings.value.live1Voice.voiceId
                 _snapshot.update {
                     it.copy(statusNotice = "Live on ${activeModel.id} · ${activePersona.shortLabel} ($voiceName).")
                 }
@@ -2491,11 +2761,7 @@ class LiveSessionManager(
         scope.launch {
             preferencesManager.setPrimaryModel(model)
             val wasConnected = _snapshot.value.connectionState == SessionConnectionState.CONNECTED
-            val voiceName = if (model == LiveModelOption.GEMINI_LIVE_1) {
-                _settings.value.live1Voice.voiceId
-            } else {
-                model.defaultVoice
-            }
+            val voiceName = _settings.value.live1Voice.voiceId
             _snapshot.update {
                 it.copy(
                     activeModel = model,
@@ -2517,6 +2783,10 @@ class LiveSessionManager(
 
     fun dismissNotice() {
         _snapshot.update { it.copy(statusNotice = null) }
+    }
+
+    fun showStatusNotice(message: String) {
+        _snapshot.update { it.copy(statusNotice = message) }
     }
 
     // --- Living Companion Pipeline: Proactive Check-Ins, Screen Peeking & Memory ---
@@ -2652,7 +2922,8 @@ class LiveSessionManager(
             memories = cachedMemories,
             recentAssistantReplies = recentAssistantReplies.toList(),
             spokenLanguage = prefs.spokenLanguage,
-            isManualPoke = isManualPoke
+            isManualPoke = isManualPoke,
+            responseLengthMode = prefs.responseLengthMode
         )
 
         val defaultMood = when {

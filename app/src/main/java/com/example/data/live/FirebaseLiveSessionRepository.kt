@@ -4,13 +4,16 @@ import android.util.Log
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveVoiceOption
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.SpokenLanguage
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.LiveGenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ActivityDetectionConfig
 import com.google.firebase.ai.type.AudioTranscriptionConfig
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ContextWindowCompressionConfig
 import com.google.firebase.ai.type.FunctionDeclaration
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.InlineData
@@ -22,14 +25,17 @@ import com.google.firebase.ai.type.LiveServerSetupComplete
 import com.google.firebase.ai.type.LiveServerToolCall
 import com.google.firebase.ai.type.LiveSession
 import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.RealtimeInputConfig
 import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.SlidingWindow
 import com.google.firebase.ai.type.SpeechConfig
 import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.liveGenerationConfig
+import com.google.firebase.ai.type.realtimeInputConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +54,7 @@ import java.util.UUID
 /**
  * Real-time bidirectional Gemini Live API repository powered by Firebase AI Logic (`liveModel`).
  *
- * - Persistent WebSocket session targeting `gemini-4-live` (with fallback to `gemini-3.8-live`).
+ * - Persistent WebSocket session targeting `gemini-3.8-live` via Firebase AI Logic.
  * - Declares native Android Screen Control tools (`scroll_screen`, `swipe_screen`, `tap_screen`,
  *   `press_back`, `start_read_all`, `stop_read_all`, `capture_fresh_screenshot`, `set_companion_mood`)
  *   so Gemini always understands natural gesture & auto-read commands.
@@ -73,9 +79,15 @@ class FirebaseLiveSessionRepository(
     private var activeSession: LiveSession? = null
 
     @Volatile
-    private var activeModel: LiveModelOption = LiveModelOption.GEMINI_4_LIVE
+    private var activeModel: LiveModelOption = LiveModelOption.GEMINI_3_8_LIVE
 
     private var receiveJob: Job? = null
+
+    @Volatile
+    private var turnAudioChunks: Int = 0
+
+    @Volatile
+    private var turnAudioBytes: Long = 0L
 
     private val screenControlTools: List<Tool> by lazy {
         listOf(
@@ -285,7 +297,9 @@ class FirebaseLiveSessionRepository(
         customPersonaPrompt: String,
         language: SpokenLanguage,
         companionContextPrompt: String,
-        sinhalaTrainingPrompt: String
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean,
+        responseLengthMode: ResponseLengthMode
     ): Content = content {
         text(
             LivePromptBuilder.buildSystemPrompt(
@@ -294,32 +308,67 @@ class FirebaseLiveSessionRepository(
                 customPersonaPrompt = customPersonaPrompt,
                 language = language,
                 companionContextPrompt = companionContextPrompt,
-                sinhalaTrainingPrompt = sinhalaTrainingPrompt
+                sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+                safetyBlockNone = safetyBlockNone,
+                responseLengthMode = responseLengthMode
             )
         )
     }
 
     private fun buildLiveModel(
         option: LiveModelOption,
+        voiceOption: LiveVoiceOption,
         persona: CompanionPersona,
         expressiveVoice: Boolean,
         customPersonaPrompt: String,
         language: SpokenLanguage,
         companionContextPrompt: String,
-        sinhalaTrainingPrompt: String
-    ): LiveGenerativeModel =
-        Firebase.ai.liveModel(
-            modelName = option.id,
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean,
+        responseLengthMode: ResponseLengthMode,
+        includeAdvancedSessionConfig: Boolean = true
+    ): LiveGenerativeModel {
+        val resolvedVoice = voiceOption.voiceId.ifBlank { option.defaultVoice }
+        val targetModelId = if (option.requiresDirectApiKey) {
+            LiveModelOption.GEMINI_3_8_LIVE.id
+        } else {
+            option.id
+        }
+        return Firebase.ai.liveModel(
+            modelName = targetModelId,
             generationConfig = liveGenerationConfig {
                 temperature = when {
-                    expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 0.90f
-                    expressiveVoice -> 0.88f
-                    else -> 0.6f
+                    expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 1.05f
+                    expressiveVoice -> 0.95f
+                    else -> 0.65f
+                }
+                topP = 0.95f
+                if (includeAdvancedSessionConfig && responseLengthMode != ResponseLengthMode.LONG_IMMERSIVE) {
+                    maxOutputTokens = when (responseLengthMode) {
+                        ResponseLengthMode.BALANCED -> 2048
+                        ResponseLengthMode.CONCISE -> 768
+                        ResponseLengthMode.LONG_IMMERSIVE -> 8192
+                    }
                 }
                 responseModality = ResponseModality.AUDIO
-                speechConfig = SpeechConfig(voice = Voice(option.defaultVoice))
+                speechConfig = SpeechConfig(voice = Voice(resolvedVoice))
                 inputAudioTranscription = AudioTranscriptionConfig()
                 outputAudioTranscription = AudioTranscriptionConfig()
+                if (includeAdvancedSessionConfig) {
+                    contextWindowCompression = ContextWindowCompressionConfig(
+                        triggerTokens = 24_000,
+                        slidingWindow = SlidingWindow(12_000)
+                    )
+                    realtimeInputConfig = realtimeInputConfig {
+                        automaticActivityDetection = ActivityDetectionConfig.builder()
+                            .setStartSensitivity(ActivityDetectionConfig.Sensitivity.HIGH)
+                            .setEndSensitivity(ActivityDetectionConfig.Sensitivity.LOW)
+                            .setPrefixPaddingMs(40)
+                            .setSilenceDurationMs(1250)
+                            .build()
+                        activityHandling = RealtimeInputConfig.ActivityHandling.INTERRUPT
+                    }
+                }
             },
             tools = screenControlTools,
             systemInstruction = buildSystemInstruction(
@@ -328,9 +377,12 @@ class FirebaseLiveSessionRepository(
                 customPersonaPrompt = customPersonaPrompt,
                 language = language,
                 companionContextPrompt = companionContextPrompt,
-                sinhalaTrainingPrompt = sinhalaTrainingPrompt
+                sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+                safetyBlockNone = safetyBlockNone,
+                responseLengthMode = responseLengthMode
             )
         )
+    }
 
     override suspend fun connect(
         model: LiveModelOption,
@@ -342,7 +394,9 @@ class FirebaseLiveSessionRepository(
         voiceOption: LiveVoiceOption,
         apiKeyOverride: String,
         companionContextPrompt: String,
-        sinhalaTrainingPrompt: String
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean,
+        responseLengthMode: ResponseLengthMode
     ): Result<String> {
         val isFirebaseReady = runCatching { FirebaseApp.getInstance() }.isSuccess
         if (!isFirebaseReady) {
@@ -356,20 +410,80 @@ class FirebaseLiveSessionRepository(
         // Cleanly tear down any existing socket before opening a new one.
         closeSessionQuietly()
 
+        val resolvedOption = if (model.requiresDirectApiKey) LiveModelOption.GEMINI_3_8_LIVE else model
+        val firstTry = connectWithModelConfig(
+            resolvedOption = resolvedOption,
+            resumeToken = resumeToken,
+            persona = persona,
+            expressiveVoice = expressiveVoice,
+            customPersonaPrompt = customPersonaPrompt,
+            language = language,
+            voiceOption = voiceOption,
+            companionContextPrompt = companionContextPrompt,
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+            safetyBlockNone = safetyBlockNone,
+            responseLengthMode = responseLengthMode,
+            includeAdvancedSessionConfig = true
+        )
+        if (firstTry.isSuccess) return firstTry
+
+        val errMsg = firstTry.exceptionOrNull()?.message.orEmpty()
+        val isSchemaRejection = errMsg.contains("Unknown", ignoreCase = true) ||
+            errMsg.contains("realtimeInputConfig", ignoreCase = true) ||
+            errMsg.contains("contextWindowCompression", ignoreCase = true) ||
+            errMsg.contains("1007")
+        if (!isSchemaRejection) return firstTry
+
+        Log.w(TAG, "Firebase Live rejected advanced VAD/compression fields; retrying core config.")
+        closeSessionQuietly()
+        return connectWithModelConfig(
+            resolvedOption = resolvedOption,
+            resumeToken = resumeToken,
+            persona = persona,
+            expressiveVoice = expressiveVoice,
+            customPersonaPrompt = customPersonaPrompt,
+            language = language,
+            voiceOption = voiceOption,
+            companionContextPrompt = companionContextPrompt,
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+            safetyBlockNone = safetyBlockNone,
+            responseLengthMode = responseLengthMode,
+            includeAdvancedSessionConfig = false
+        )
+    }
+
+    private suspend fun connectWithModelConfig(
+        resolvedOption: LiveModelOption,
+        resumeToken: String?,
+        persona: CompanionPersona,
+        expressiveVoice: Boolean,
+        customPersonaPrompt: String,
+        language: SpokenLanguage,
+        voiceOption: LiveVoiceOption,
+        companionContextPrompt: String,
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean,
+        responseLengthMode: ResponseLengthMode,
+        includeAdvancedSessionConfig: Boolean
+    ): Result<String> {
         return try {
             val liveModel = buildLiveModel(
-                option = model,
+                option = resolvedOption,
+                voiceOption = voiceOption,
                 persona = persona,
                 expressiveVoice = expressiveVoice,
                 customPersonaPrompt = customPersonaPrompt,
                 language = language,
                 companionContextPrompt = companionContextPrompt,
-                sinhalaTrainingPrompt = sinhalaTrainingPrompt
+                sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+                safetyBlockNone = safetyBlockNone,
+                responseLengthMode = responseLengthMode,
+                includeAdvancedSessionConfig = includeAdvancedSessionConfig
             )
             val session = liveModel.connect()
             activeSession = session
-            activeModel = model
-            startReceiving(session, model.id)
+            activeModel = resolvedOption
+            startReceiving(session, resolvedOption.id)
             val token = resumeToken?.takeIf { it.isNotBlank() }
                 ?: "live_${UUID.randomUUID().toString().take(8)}"
             _events.emit(LiveServerEvent.Connected)
@@ -377,9 +491,9 @@ class FirebaseLiveSessionRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Failed connecting Live API session for ${model.id}", e)
+            Log.e(TAG, "Failed connecting Live API session for ${resolvedOption.id}", e)
             val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: "Unable to connect to ${model.id}."
+                ?: "Unable to connect to ${resolvedOption.id}."
             Result.failure(Exception(msg, e))
         }
     }
@@ -437,6 +551,9 @@ class FirebaseLiveSessionRepository(
 
             is LiveServerContent -> {
                 if (message.interrupted) {
+                    turnAudioChunks = 0
+                    turnAudioBytes = 0L
+                    pcmPlayer.resetTurnAudioCounter()
                     pcmPlayer.flush()
                     _events.emit(LiveServerEvent.Interrupted)
                 }
@@ -455,6 +572,8 @@ class FirebaseLiveSessionRepository(
                     when (part) {
                         is InlineDataPart -> {
                             if (part.mimeType.startsWith("audio/")) {
+                                turnAudioChunks++
+                                turnAudioBytes += part.inlineData.size
                                 pcmPlayer.enqueue(part.inlineData)
                             }
                         }
@@ -470,6 +589,13 @@ class FirebaseLiveSessionRepository(
                 }
 
                 if (message.turnComplete) {
+                    if (turnAudioBytes == 0L) {
+                        Log.w(TAG, "TurnComplete with 0 PCM audio bytes from $modelId")
+                    } else {
+                        Log.d(TAG, "TurnComplete from $modelId: chunks=$turnAudioChunks, bytes=$turnAudioBytes")
+                    }
+                    turnAudioChunks = 0
+                    turnAudioBytes = 0L
                     pcmPlayer.markTurnComplete()
                     _events.emit(LiveServerEvent.TurnComplete(modelId))
                 }
@@ -495,6 +621,9 @@ class FirebaseLiveSessionRepository(
             return
         }
         try {
+            turnAudioChunks = 0
+            turnAudioBytes = 0L
+            pcmPlayer.resetTurnAudioCounter()
             pcmPlayer.flush()
             session.send(prompt, turnComplete = true)
         } catch (e: CancellationException) {
@@ -524,6 +653,9 @@ class FirebaseLiveSessionRepository(
             return
         }
         try {
+            turnAudioChunks = 0
+            turnAudioBytes = 0L
+            pcmPlayer.resetTurnAudioCounter()
             pcmPlayer.flush()
             if (jpegBytes.isNotEmpty()) {
                 session.sendVideoRealtime(InlineData(jpegBytes, "image/jpeg"))
@@ -604,10 +736,16 @@ class FirebaseLiveSessionRepository(
     }
 
     override suspend fun interrupt() {
+        turnAudioChunks = 0
+        turnAudioBytes = 0L
+        pcmPlayer.resetTurnAudioCounter()
         pcmPlayer.flush()
     }
 
     override suspend fun disconnect() {
+        turnAudioChunks = 0
+        turnAudioBytes = 0L
+        pcmPlayer.resetTurnAudioCounter()
         pcmPlayer.flush()
         closeSessionQuietly()
         _events.emit(LiveServerEvent.Disconnected)

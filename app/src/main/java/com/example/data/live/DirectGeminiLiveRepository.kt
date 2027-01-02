@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveVoiceOption
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.SpokenLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -92,6 +93,12 @@ class DirectGeminiLiveRepository(
     private var messageQueue: Channel<String>? = null
     private var messageConsumerJob: Job? = null
 
+    @Volatile
+    private var turnAudioChunks: Int = 0
+
+    @Volatile
+    private var turnAudioBytes: Long = 0L
+
     override suspend fun connect(
         model: LiveModelOption,
         resumeToken: String?,
@@ -102,17 +109,108 @@ class DirectGeminiLiveRepository(
         voiceOption: LiveVoiceOption,
         apiKeyOverride: String,
         companionContextPrompt: String,
-        sinhalaTrainingPrompt: String
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean,
+        responseLengthMode: ResponseLengthMode
     ): Result<String> {
         val effectiveKey = LivePromptBuilder.resolveEffectiveApiKey(apiKeyOverride)
         if (effectiveKey.isBlank()) {
             return Result.failure(
                 IllegalStateException(
-                    "Gemini Live 1 requires a free AI Studio API key. Paste your GEMINI_API_KEY in Settings (or AI Studio Secrets), or switch to keyless gemini-4-live."
+                    "Gemini Live 1 requires a free AI Studio API key. Paste your GEMINI_API_KEY in Settings (or AI Studio Secrets), or switch to keyless gemini-3.8-live."
                 )
             )
         }
 
+        val attempts = mutableListOf(
+            SetupFlags(
+                includeSafetySettings = safetyBlockNone,
+                includeVadAndCompression = true,
+                includeMaxTokens = true,
+                includeAffectiveDialog = expressiveVoice
+            )
+        )
+        if (expressiveVoice) {
+            attempts += SetupFlags(
+                includeSafetySettings = safetyBlockNone,
+                includeVadAndCompression = true,
+                includeMaxTokens = true,
+                includeAffectiveDialog = false
+            )
+        }
+        if (safetyBlockNone) {
+            attempts += SetupFlags(
+                includeSafetySettings = false,
+                includeVadAndCompression = true,
+                includeMaxTokens = true,
+                includeAffectiveDialog = false
+            )
+        }
+        attempts += SetupFlags(
+            includeSafetySettings = false,
+            includeVadAndCompression = false,
+            includeMaxTokens = false,
+            includeAffectiveDialog = false
+        )
+
+        var lastResult: Result<String> = Result.failure(IllegalStateException("Unable to connect."))
+        for ((index, flags) in attempts.withIndex()) {
+            val attempt = connectOnce(
+                effectiveKey = effectiveKey,
+                model = model,
+                resumeToken = resumeToken,
+                persona = persona,
+                expressiveVoice = expressiveVoice,
+                customPersonaPrompt = customPersonaPrompt,
+                language = language,
+                voiceOption = voiceOption,
+                companionContextPrompt = companionContextPrompt,
+                sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+                safetyBlockNone = safetyBlockNone,
+                responseLengthMode = responseLengthMode,
+                flags = flags
+            )
+            if (attempt.isSuccess) return attempt
+            lastResult = attempt
+
+            val errMsg = attempt.exceptionOrNull()?.message.orEmpty()
+            val isSchemaRejection = errMsg.contains("Unknown name", ignoreCase = true) ||
+                errMsg.contains("enableAffectiveDialog", ignoreCase = true) ||
+                errMsg.contains("safetySettings", ignoreCase = true) ||
+                errMsg.contains("realtimeInputConfig", ignoreCase = true) ||
+                errMsg.contains("contextWindowCompression", ignoreCase = true) ||
+                errMsg.contains("maxOutputTokens", ignoreCase = true) ||
+                errMsg.contains("1007")
+            if (!isSchemaRejection || index == attempts.lastIndex) {
+                return attempt
+            }
+            Log.w(TAG, "Setup schema rejected optional fields ($errMsg); retrying lighter setup.")
+        }
+        return lastResult
+    }
+
+    private data class SetupFlags(
+        val includeSafetySettings: Boolean,
+        val includeVadAndCompression: Boolean,
+        val includeMaxTokens: Boolean,
+        val includeAffectiveDialog: Boolean = false
+    )
+
+    private suspend fun connectOnce(
+        effectiveKey: String,
+        model: LiveModelOption,
+        resumeToken: String?,
+        persona: CompanionPersona,
+        expressiveVoice: Boolean,
+        customPersonaPrompt: String,
+        language: SpokenLanguage,
+        voiceOption: LiveVoiceOption,
+        companionContextPrompt: String,
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean,
+        responseLengthMode: ResponseLengthMode,
+        flags: SetupFlags
+    ): Result<String> {
         closeSocketQuietly()
 
         val encodedKey = URLEncoder.encode(effectiveKey, Charsets.UTF_8.name())
@@ -130,7 +228,13 @@ class DirectGeminiLiveRepository(
             customPersonaPrompt = customPersonaPrompt,
             language = language,
             companionContextPrompt = companionContextPrompt,
-            sinhalaTrainingPrompt = sinhalaTrainingPrompt
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+            safetyBlockNone = safetyBlockNone,
+            responseLengthMode = responseLengthMode,
+            includeSafetySettingsField = flags.includeSafetySettings,
+            includeVadAndCompressionFields = flags.includeVadAndCompression,
+            includeMaxOutputTokens = flags.includeMaxTokens,
+            includeAffectiveDialog = flags.includeAffectiveDialog
         ).toString()
 
         val queue = Channel<String>(Channel.UNLIMITED)
@@ -163,11 +267,21 @@ class DirectGeminiLiveRepository(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                val wasActive = this@DirectGeminiLiveRepository.webSocket === webSocket
                 Log.w(TAG, "WebSocket closing: code=$code reason=$reason")
                 isSocketOpen = false
+                val detail = reason.ifBlank { "WebSocket closed (code $code)" }
                 if (!setupWait.isCompleted) {
-                    val detail = reason.ifBlank { "WebSocket closed (code $code)" }
                     setupWait.complete(Result.failure(IllegalStateException(formatConnectionError(code, detail))))
+                } else if (wasActive && code != 1000) {
+                    repoScope.launch {
+                        _events.emit(
+                            LiveServerEvent.Error(
+                                message = formatConnectionError(code, detail),
+                                isTransient = isTransientError(detail)
+                            )
+                        )
+                    }
                 }
                 webSocket.close(1000, null)
             }
@@ -298,6 +412,9 @@ class DirectGeminiLiveRepository(
             val sc = contentEl as? JsonObject ?: return@let
 
             if (sc["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
+                turnAudioChunks = 0
+                turnAudioBytes = 0L
+                pcmPlayer.resetTurnAudioCounter()
                 pcmPlayer.flush()
                 _events.emit(LiveServerEvent.Interrupted)
             }
@@ -333,7 +450,12 @@ class DirectGeminiLiveRepository(
                     val b64 = inlineData["data"]?.jsonPrimitive?.contentOrNull
                     if (mime.startsWith("audio/") && !b64.isNullOrEmpty()) {
                         runCatching { Base64.decode(b64, Base64.DEFAULT) }
-                            .onSuccess { pcmPlayer.enqueue(it) }
+                            .onSuccess { decoded ->
+                                turnAudioChunks++
+                                turnAudioBytes += decoded.size
+                                pcmPlayer.enqueue(decoded)
+                            }
+                            .onFailure { Log.w(TAG, "Base64 audio decode failed (mime=$mime)", it) }
                     }
                 } else if (!emittedTranscript) {
                     val text = partObj["text"]?.jsonPrimitive?.contentOrNull
@@ -344,6 +466,13 @@ class DirectGeminiLiveRepository(
             }
 
             if (sc["turnComplete"]?.jsonPrimitive?.booleanOrNull == true) {
+                if (turnAudioBytes == 0L) {
+                    Log.w(TAG, "TurnComplete with 0 PCM audio bytes from $modelId")
+                } else {
+                    Log.d(TAG, "TurnComplete from $modelId: chunks=$turnAudioChunks, bytes=$turnAudioBytes")
+                }
+                turnAudioChunks = 0
+                turnAudioBytes = 0L
                 pcmPlayer.markTurnComplete()
                 _events.emit(LiveServerEvent.TurnComplete(modelId))
             }
@@ -356,6 +485,9 @@ class DirectGeminiLiveRepository(
             return
         }
         try {
+            turnAudioChunks = 0
+            turnAudioBytes = 0L
+            pcmPlayer.resetTurnAudioCounter()
             pcmPlayer.flush()
             val payload = buildJsonObject {
                 put("clientContent", buildJsonObject {
@@ -391,9 +523,12 @@ class DirectGeminiLiveRepository(
             return
         }
         try {
+            turnAudioChunks = 0
+            turnAudioBytes = 0L
+            pcmPlayer.resetTurnAudioCounter()
             pcmPlayer.flush()
             if (jpegBytes.isNotEmpty()) {
-                val mediaPayload = buildRealtimeMediaJson("image/jpeg", jpegBytes)
+                val mediaPayload = buildRealtimeVideoJson(jpegBytes)
                 socket.send(mediaPayload)
                 delay(220L)
             }
@@ -454,7 +589,7 @@ class DirectGeminiLiveRepository(
         val socket = webSocket?.takeIf { isSocketOpen } ?: return
         if (jpegBytes.isEmpty()) return
         runCatching {
-            socket.send(buildRealtimeMediaJson("image/jpeg", jpegBytes))
+            socket.send(buildRealtimeVideoJson(jpegBytes))
         }
     }
 
@@ -462,7 +597,10 @@ class DirectGeminiLiveRepository(
         val socket = webSocket?.takeIf { isSocketOpen } ?: return
         if (pcm16kBytes.isEmpty()) return
         runCatching {
-            socket.send(buildRealtimeMediaJson("audio/pcm;rate=16000", pcm16kBytes))
+            val sent = socket.send(buildRealtimeAudioJson(pcm16kBytes))
+            if (!sent) {
+                Log.w(TAG, "Audio chunk send returned false on WebSocket")
+            }
         }
     }
 
@@ -471,10 +609,16 @@ class DirectGeminiLiveRepository(
     }
 
     override suspend fun interrupt() {
+        turnAudioChunks = 0
+        turnAudioBytes = 0L
+        pcmPlayer.resetTurnAudioCounter()
         pcmPlayer.flush()
     }
 
     override suspend fun disconnect() {
+        turnAudioChunks = 0
+        turnAudioBytes = 0L
+        pcmPlayer.resetTurnAudioCounter()
         pcmPlayer.flush()
         closeSocketQuietly()
         _events.emit(LiveServerEvent.Disconnected)
@@ -493,21 +637,31 @@ class DirectGeminiLiveRepository(
         prev?.let { runCatching { it.close(1000, "Client closing") } }
     }
 
-    private fun buildRealtimeMediaJson(mimeType: String, bytes: ByteArray): String {
-        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    private fun buildRealtimeAudioJson(pcm16kBytes: ByteArray): String {
+        val b64 = Base64.encodeToString(pcm16kBytes, Base64.NO_WRAP)
         return buildJsonObject {
             put("realtimeInput", buildJsonObject {
-                put("mediaChunks", buildJsonArray {
-                    add(buildJsonObject {
-                        put("mimeType", mimeType)
-                        put("data", b64)
-                    })
+                put("audio", buildJsonObject {
+                    put("mimeType", "audio/pcm;rate=16000")
+                    put("data", b64)
                 })
             })
         }.toString()
     }
 
-    private fun buildSetupJson(
+    private fun buildRealtimeVideoJson(jpegBytes: ByteArray): String {
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        return buildJsonObject {
+            put("realtimeInput", buildJsonObject {
+                put("video", buildJsonObject {
+                    put("mimeType", "image/jpeg")
+                    put("data", b64)
+                })
+            })
+        }.toString()
+    }
+
+    internal fun buildSetupJson(
         modelId: String,
         voiceName: String,
         persona: CompanionPersona,
@@ -515,7 +669,13 @@ class DirectGeminiLiveRepository(
         customPersonaPrompt: String,
         language: SpokenLanguage,
         companionContextPrompt: String,
-        sinhalaTrainingPrompt: String
+        sinhalaTrainingPrompt: String,
+        safetyBlockNone: Boolean = true,
+        responseLengthMode: ResponseLengthMode = ResponseLengthMode.LONG_IMMERSIVE,
+        includeSafetySettingsField: Boolean = safetyBlockNone,
+        includeVadAndCompressionFields: Boolean = true,
+        includeMaxOutputTokens: Boolean = true,
+        includeAffectiveDialog: Boolean = expressiveVoice
     ): JsonObject {
         val systemPrompt = LivePromptBuilder.buildSystemPrompt(
             persona = persona,
@@ -523,31 +683,33 @@ class DirectGeminiLiveRepository(
             customPersonaPrompt = customPersonaPrompt,
             language = language,
             companionContextPrompt = companionContextPrompt,
-            sinhalaTrainingPrompt = sinhalaTrainingPrompt
+            sinhalaTrainingPrompt = sinhalaTrainingPrompt,
+            safetyBlockNone = safetyBlockNone,
+            responseLengthMode = responseLengthMode
         )
         return buildJsonObject {
             put("setup", buildJsonObject {
                 put("model", "models/$modelId")
-                put("generationConfig", buildJsonObject {
-                    val temp = when {
-                        expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 0.90
-                        expressiveVoice -> 0.88
-                        else -> 0.65
-                    }
-                    put("temperature", temp)
-                    put("responseModalities", buildJsonArray {
-                        add(JsonPrimitive("AUDIO"))
-                    })
-                    put("speechConfig", buildJsonObject {
-                        put("voiceConfig", buildJsonObject {
-                            put("prebuiltVoiceConfig", buildJsonObject {
-                                put("voiceName", voiceName)
-                            })
-                        })
-                    })
-                })
+                put(
+                    "generationConfig",
+                    buildGenerationConfigJson(
+                        voiceName = voiceName,
+                        persona = persona,
+                        expressiveVoice = expressiveVoice,
+                        responseLengthMode = responseLengthMode,
+                        includeMaxOutputTokens = includeMaxOutputTokens,
+                        includeAffectiveDialog = includeAffectiveDialog
+                    )
+                )
                 put("inputAudioTranscription", buildJsonObject {})
                 put("outputAudioTranscription", buildJsonObject {})
+                if (includeVadAndCompressionFields) {
+                    put("realtimeInputConfig", buildRealtimeInputConfigJson())
+                    put("contextWindowCompression", buildContextWindowCompressionJson())
+                }
+                if (includeSafetySettingsField) {
+                    put("safetySettings", buildBlockNoneSafetySettingsJson())
+                }
                 put("systemInstruction", buildJsonObject {
                     put("parts", buildJsonArray {
                         add(buildJsonObject { put("text", systemPrompt) })
@@ -731,9 +893,9 @@ class DirectGeminiLiveRepository(
         val lower = raw.lowercase()
         return when {
             code == 401 || code == 403 || "api key not valid" in lower || "permission_denied" in lower ->
-                "Gemini API key was rejected ($raw). Check your free AI Studio GEMINI_API_KEY in Settings, or switch to gemini-4-live."
+                "Gemini API key was rejected ($raw). Check your free AI Studio GEMINI_API_KEY in Settings, or switch to gemini-3.8-live."
             "quota" in lower || "429" in lower || "resource_exhausted" in lower ->
-                "Free-tier rate limit reached on gemini-live-1 ($raw). Try again in a moment or use gemini-4-live."
+                "Free-tier rate limit reached on ${activeModel.id} ($raw). Try again in a moment or use gemini-3.8-live."
             else -> raw
         }
     }
@@ -749,5 +911,81 @@ class DirectGeminiLiveRepository(
 
     companion object {
         private const val TAG = "DirectGeminiLiveRepo"
+
+        internal val BLOCK_NONE_CATEGORIES = listOf(
+            "HARM_CATEGORY_HARASSMENT",
+            "HARM_CATEGORY_HATE_SPEECH",
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "HARM_CATEGORY_CIVIC_INTEGRITY"
+        )
+
+        internal fun buildBlockNoneSafetySettingsJson(): JsonArray = buildJsonArray {
+            BLOCK_NONE_CATEGORIES.forEach { category ->
+                add(
+                    buildJsonObject {
+                        put("category", category)
+                        put("threshold", "BLOCK_NONE")
+                    }
+                )
+            }
+        }
+
+        internal fun buildRealtimeInputConfigJson(): JsonObject = buildJsonObject {
+            put("automaticActivityDetection", buildJsonObject {
+                put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                put("prefixPaddingMs", 40)
+                put("silenceDurationMs", 1250)
+            })
+            put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
+        }
+
+        internal fun buildGenerationConfigJson(
+            voiceName: String,
+            persona: CompanionPersona,
+            expressiveVoice: Boolean,
+            responseLengthMode: ResponseLengthMode = ResponseLengthMode.LONG_IMMERSIVE,
+            includeMaxOutputTokens: Boolean = true,
+            includeAffectiveDialog: Boolean = expressiveVoice
+        ): JsonObject {
+            val maxTokens = when (responseLengthMode) {
+                ResponseLengthMode.LONG_IMMERSIVE -> 8192
+                ResponseLengthMode.BALANCED -> 2048
+                ResponseLengthMode.CONCISE -> 768
+            }
+            val temp = when {
+                expressiveVoice && persona == CompanionPersona.BEST_FRIEND -> 1.05
+                expressiveVoice -> 0.95
+                else -> 0.65
+            }
+            return buildJsonObject {
+                put("temperature", temp)
+                put("topP", 0.95)
+                if (includeAffectiveDialog && expressiveVoice) {
+                    put("enableAffectiveDialog", true)
+                }
+                if (includeMaxOutputTokens && responseLengthMode != ResponseLengthMode.LONG_IMMERSIVE) {
+                    put("maxOutputTokens", maxTokens)
+                }
+                put("responseModalities", buildJsonArray {
+                    add(JsonPrimitive("AUDIO"))
+                })
+                put("speechConfig", buildJsonObject {
+                    put("voiceConfig", buildJsonObject {
+                        put("prebuiltVoiceConfig", buildJsonObject {
+                            put("voiceName", voiceName)
+                        })
+                    })
+                })
+            }
+        }
+
+        internal fun buildContextWindowCompressionJson(): JsonObject = buildJsonObject {
+            put("triggerTokens", 24000)
+            put("slidingWindow", buildJsonObject {
+                put("targetTokens", 12000)
+            })
+        }
     }
 }

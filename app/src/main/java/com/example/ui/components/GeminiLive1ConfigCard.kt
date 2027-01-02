@@ -106,7 +106,7 @@ fun GeminiLive1ConfigCard(
                     text = if (hasEffectiveKey) {
                         "Ready for gemini-live-1 (no Cloud Billing required on Free Tier)."
                     } else {
-                        "Optional: paste a free Google AI Studio key (no billing needed) to unlock gemini-live-1, or use keyless gemini-4-live."
+                        "Optional: paste a free Google AI Studio key (no billing needed) to unlock gemini-live-1, or use keyless gemini-3.8-live."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hasEffectiveKey) LiveEmerald else MaterialTheme.colorScheme.onSurfaceVariant

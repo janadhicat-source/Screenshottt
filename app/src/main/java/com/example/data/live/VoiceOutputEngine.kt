@@ -1,6 +1,7 @@
 package com.example.data.live
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -13,13 +14,16 @@ import java.util.UUID
 
 /**
  * On-device TextToSpeech voice output engine used for transcript replay with
- * instant barge-in interruption, speech rate, and mood-aware vocal shaping.
+ * instant barge-in interruption, speech rate, pending-init queuing, and mood-aware vocal shaping.
  */
 class VoiceOutputEngine(context: Context) {
 
     private var tts: TextToSpeech? = null
+    @Volatile
     private var isInitialized = false
-    private var currentSpeechRate = 1.05f
+    @Volatile
+    private var pendingUtterance: String? = null
+    private var currentSpeechRate = 0.97f
     private var currentMood = EmotionMood.NEUTRAL
 
     private val _isSpeaking = MutableStateFlow(false)
@@ -38,6 +42,12 @@ class VoiceOutputEngine(context: Context) {
                     ) {
                         tts?.setLanguage(Locale.US)
                     }
+                    tts?.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
                     applyVocalTone()
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -59,8 +69,14 @@ class VoiceOutputEngine(context: Context) {
                     })
                     isInitialized = true
                     _isReady.value = true
+                    val queued = pendingUtterance
+                    pendingUtterance = null
+                    if (!queued.isNullOrBlank()) {
+                        speak(queued)
+                    }
                 } else {
                     Log.w(TAG, "TextToSpeech init failed with status=$status")
+                    pendingUtterance = null
                 }
             }
         } catch (e: Exception) {
@@ -96,7 +112,11 @@ class VoiceOutputEngine(context: Context) {
             .replace(Regex("\\[(.*?)\\]\\((.*?)\\)"), "$1")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (!isInitialized || cleanText.isBlank()) return
+        if (cleanText.isBlank()) return
+        if (!isInitialized) {
+            pendingUtterance = cleanText
+            return
+        }
         try {
             val hasSinhala = cleanText.any { it in '\u0D80'..'\u0DFF' }
             val targetLocale = if (hasSinhala) Locale.forLanguageTag("si-LK") else Locale.US
@@ -115,6 +135,7 @@ class VoiceOutputEngine(context: Context) {
     }
 
     fun stop() {
+        pendingUtterance = null
         try {
             tts?.stop()
         } catch (e: Exception) {
@@ -125,6 +146,7 @@ class VoiceOutputEngine(context: Context) {
     }
 
     fun release() {
+        pendingUtterance = null
         try {
             tts?.stop()
             tts?.shutdown()

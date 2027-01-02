@@ -3,6 +3,7 @@ package com.example.data.live
 import com.example.data.model.CompanionPersona
 import com.example.data.model.LiveModelOption
 import com.example.data.model.LiveVoiceOption
+import com.example.data.model.ResponseLengthMode
 import com.example.data.model.SpokenLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,10 +49,12 @@ interface AiRepository {
         expressiveVoice: Boolean = true,
         customPersonaPrompt: String = "",
         language: SpokenLanguage = SpokenLanguage.BILINGUAL,
-        voiceOption: LiveVoiceOption = LiveVoiceOption.AOEDE,
+        voiceOption: LiveVoiceOption = LiveVoiceOption.LEDA,
         apiKeyOverride: String = "",
         companionContextPrompt: String = "",
-        sinhalaTrainingPrompt: String = ""
+        sinhalaTrainingPrompt: String = "",
+        safetyBlockNone: Boolean = true,
+        responseLengthMode: ResponseLengthMode = ResponseLengthMode.LONG_IMMERSIVE
     ): Result<String>
 
     suspend fun sendTextTurn(prompt: String)
